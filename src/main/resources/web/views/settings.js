@@ -1,0 +1,135 @@
+/* Settings: global Burp proxy routing, tool paths / install, engine defaults. Shared by every engine. */
+(function () {
+  'use strict';
+  const OB = window.OB;
+  let root = null, poll = null;
+
+  function badge(ok, text) {
+    return `<span class="badge text-bg-${ok ? 'success' : 'danger'}">${text || (ok ? 'installed' : 'not installed')}</span>`;
+  }
+
+  function fill(s) {
+    OB.$(root, '#st-host').value = s.proxyHost;
+    OB.$(root, '#st-port').value = s.proxyPort;
+    OB.$(root, '#st-enabled').checked = s.proxyEnabled;
+    OB.$(root, '#st-autodetect').checked = s.autoDetectProxy;
+    OB.$(root, '#st-ffuf').value = s.ffufPath || '';
+    OB.$(root, '#st-nuclei').value = s.nucleiPath || '';
+    OB.$(root, '#st-sstimap').value = s.sstimapPath || '';
+    OB.$(root, '#st-sqlmap').value = s.sqlmapPath || '';
+    OB.$(root, '#st-ysoserial').value = s.ysoserialPath || '';
+    OB.$(root, '#st-java').value = s.javaPath || '';
+    OB.$(root, '#st-python').value = s.pythonPath || '';
+    OB.$(root, '#st-threads').value = s.threads;
+    OB.$(root, '#st-rate').value = s.rate;
+    OB.$(root, '#st-timeout').value = s.timeoutSec;
+    OB.$(root, '#st-proxyurl').textContent = s.proxyUrl || 'disabled — tools connect directly';
+  }
+
+  async function tools() {
+    const t = await OB.api('/api/settings/tools');
+    const row = (id, name, e, hint) => `<tr><td class="fw-semibold">${name}</td><td>${badge(e.installed)}</td>
+      <td class="mono small ellip" title="${OB.esc(e.path || '')}">${OB.esc(e.path || hint || '')}</td><td class="small ellip">${OB.esc(e.version || '')}</td>
+      <td class="text-end">${e.installed ? '' : `<button class="btn btn-sm btn-outline-secondary" data-install="${id}">Install</button>`}</td></tr>`;
+    OB.$(root, '#st-tools').innerHTML = `<table class="table table-sm" style="table-layout:fixed"><thead><tr><th style="width:90px">Tool</th><th style="width:110px">Status</th><th>Path</th><th style="width:28%">Version</th><th style="width:80px"></th></tr></thead><tbody>
+      ${row('ffuf', 'ffuf', t.ffuf, 'go install github.com/ffuf/ffuf/v2@latest')}
+      ${row('nuclei', 'nuclei', t.nuclei, 'go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest')}
+      ${row('sstimap', 'SSTImap', t.sstimap, t.sstimap.hint || 'git clone into ~/.omniburp/tools/SSTImap')}
+      ${row('sqlmap', 'sqlmap', t.sqlmap, t.sqlmap.hint || 'git clone into ~/.omniburp/tools/sqlmap')}
+      ${row('ysoserial', 'ysoserial', t.ysoserial, t.ysoserial.hint || 'download release jar into ~/.omniburp/tools/ysoserial')}
+      </tbody></table>
+      <div class="small text-body-secondary">Runtimes: go ${badge(!!t.runtimes.go, t.runtimes.go ? 'found' : 'missing')} · git ${badge(!!t.runtimes.git, t.runtimes.git ? 'found' : 'missing')} · python ${badge(!!t.runtimes.python, t.runtimes.python ? 'found' : 'missing')}
+      ${t.runtimes.python ? `<span class="mono">${OB.esc(t.runtimes.python)}</span>` : ''}</div>`;
+  }
+
+  async function installs() {
+    const jobs = await OB.api('/api/settings/install/jobs');
+    const box = OB.$(root, '#st-installs');
+    if (!jobs.length) { box.innerHTML = ''; return; }
+    const full = await Promise.all(jobs.slice(0, 3).map((j) => OB.api('/api/settings/install/jobs/' + j.id)));
+    box.innerHTML = full.map((j) => `<div class="mt-2"><div class="small">${OB.esc(j.label)} ${OB.jobBadge(j.status)} ${j.error ? `<span class="text-danger">${OB.esc(j.error)}</span>` : ''}</div>
+      ${(j.warnings || []).map((w) => `<div class="alert alert-warning py-1 small my-1">${OB.esc(w)}</div>`).join('')}${OB.raw((j.log || []).slice(-30).join('\n'))}</div>`).join('');
+    if (jobs.some((j) => j.status === 'done')) tools().catch(() => {});
+  }
+
+  async function save() {
+    const n = (id) => Number(OB.$(root, id).value);
+    const body = {
+      proxyHost: OB.$(root, '#st-host').value.trim(), proxyPort: n('#st-port'), proxyEnabled: OB.$(root, '#st-enabled').checked,
+      autoDetectProxy: OB.$(root, '#st-autodetect').checked,
+      ffufPath: OB.$(root, '#st-ffuf').value.trim(), nucleiPath: OB.$(root, '#st-nuclei').value.trim(),
+      sstimapPath: OB.$(root, '#st-sstimap').value.trim(), sqlmapPath: OB.$(root, '#st-sqlmap').value.trim(),
+      ysoserialPath: OB.$(root, '#st-ysoserial').value.trim(), javaPath: OB.$(root, '#st-java').value.trim(), pythonPath: OB.$(root, '#st-python').value.trim(),
+      threads: n('#st-threads'), rate: n('#st-rate'), timeoutSec: n('#st-timeout'),
+    };
+    try { fill(await OB.post('/api/settings', body)); await tools(); OB.toast('Settings saved', 'success'); } catch (e) { OB.fail(e); }
+  }
+
+  async function detect() {
+    const btn = OB.$(root, '#st-detect');
+    btn.disabled = true;
+    try {
+      const r = await OB.post('/api/settings/detect-proxy');
+      if (r.port) { fill(r.settings); OB.toast(`Burp proxy found on ${r.host}:${r.port} (${r.source})`, 'success'); }
+      else OB.toast('No Burp proxy listener found on common ports — enter it manually.', 'warning');
+      OB.$(root, '#st-detect-result').textContent = `configured: [${(r.configured || []).join(', ')}] · responding: [${(r.probedOk || []).join(', ')}]`;
+    } catch (e) { OB.fail(e); } finally { btn.disabled = false; }
+  }
+
+  OB.register('settings', {
+    title: 'Settings',
+    async mount(el) {
+      root = el;
+      el.innerHTML = `
+        <div class="ob-page-head"><div><h1>Settings</h1><div class="sub">Global configuration shared by ffuf, Nuclei, SSTImap and IDOR replay.</div></div>
+          <button class="btn btn-accent" id="st-save">Save</button></div>
+        <div class="row g-3">
+          <div class="col-xl-6">
+            <div class="card mb-3"><div class="card-header">Burp proxy</div><div class="card-body">
+              <div class="row g-2">
+                <div class="col-7"><div class="form-label">Host</div><input class="form-control mono" id="st-host"></div>
+                <div class="col-5"><div class="form-label">Port</div><input type="number" class="form-control mono" id="st-port" min="1" max="65535"></div>
+              </div>
+              <div class="form-check form-switch mt-3"><input class="form-check-input" type="checkbox" id="st-enabled"><label class="form-check-label" for="st-enabled">Route all tool traffic through Burp</label></div>
+              <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="st-autodetect"><label class="form-check-label" for="st-autodetect">Auto-detect the Burp listener on startup</label></div>
+              <div class="d-flex gap-2 align-items-center mt-3"><button class="btn btn-sm btn-outline-secondary" id="st-detect">Auto-detect Burp port</button>
+                <span class="small text-body-secondary" id="st-detect-result"></span></div>
+              <div class="small mt-2">Effective proxy: <span class="mono" id="st-proxyurl"></span></div>
+              <div class="alert alert-secondary small mt-3 mb-0">If every fuzz response is 404 / 5xx, the port here usually differs from Burp's listener (Proxy → Proxy settings). Auto-detect fixes it.</div>
+            </div></div>
+            <div class="card mb-3"><div class="card-header">Engine defaults</div><div class="card-body"><div class="row g-2">
+              <div class="col-4"><div class="form-label">Threads</div><input type="number" class="form-control" id="st-threads" min="1" max="500"></div>
+              <div class="col-4"><div class="form-label">Rate limit (req/s, 0 = off)</div><input type="number" class="form-control" id="st-rate" min="0"></div>
+              <div class="col-4"><div class="form-label">Timeout (s)</div><input type="number" class="form-control" id="st-timeout" min="1"></div>
+            </div></div></div>
+          </div>
+          <div class="col-xl-6">
+            <div class="card mb-3"><div class="card-header">Tools</div><div class="card-body">
+              <div id="st-tools">${OB.empty('Checking…')}</div>
+              <div id="st-installs"></div>
+            </div></div>
+            <div class="card mb-3"><div class="card-header">Binary paths (optional — empty = auto-detect)</div><div class="card-body"><div class="row g-2">
+              <div class="col-12"><div class="form-label">ffuf</div><input class="form-control mono" id="st-ffuf" placeholder="PATH, ~/go/bin"></div>
+              <div class="col-12"><div class="form-label">nuclei</div><input class="form-control mono" id="st-nuclei" placeholder="PATH, ~/go/bin"></div>
+              <div class="col-12"><div class="form-label">sstimap.py (file or folder)</div><input class="form-control mono" id="st-sstimap" placeholder="~/.omniburp/tools/SSTImap/sstimap.py"></div>
+              <div class="col-12"><div class="form-label">sqlmap.py (file or folder)</div><input class="form-control mono" id="st-sqlmap" placeholder="~/.omniburp/tools/sqlmap/sqlmap.py"></div>
+              <div class="col-12"><div class="form-label">ysoserial-all.jar (file or folder)</div><input class="form-control mono" id="st-ysoserial" placeholder="~/.omniburp/tools/ysoserial/ysoserial-all.jar"></div>
+              <div class="col-12"><div class="form-label">Java launcher (for ysoserial; empty = this JVM / PATH)</div><input class="form-control mono" id="st-java" placeholder="java"></div>
+              <div class="col-12"><div class="form-label">Python interpreter</div><input class="form-control mono" id="st-python" placeholder="python3 / python on PATH (the Windows Store stub is skipped)"></div>
+            </div></div></div>
+          </div>
+        </div>`;
+      OB.$(el, '#st-save').addEventListener('click', save);
+      OB.$(el, '#st-detect').addEventListener('click', detect);
+      OB.$(el, '#st-tools').addEventListener('click', async (ev) => {
+        const b = ev.target.closest('[data-install]');
+        if (!b) return;
+        b.disabled = true;
+        try { await OB.post('/api/settings/install/' + b.dataset.install); OB.toast('Install started', 'info'); installs(); } catch (e) { OB.fail(e); b.disabled = false; }
+      });
+      try { fill(await OB.api('/api/settings')); await tools(); } catch (e) { OB.fail(e); }
+      poll = OB.poller(installs, 2500);
+    },
+    unmount() { if (poll) poll.stop(); root = null; },
+  });
+})();

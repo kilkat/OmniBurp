@@ -1,0 +1,275 @@
+/* OmniBurp dashboard core: API client, router, live polling and shared UI helpers. */
+(function () {
+  'use strict';
+  const OB = (window.OB = { views: {}, state: {} });
+
+  // ------------------------------------------------------------------ token
+  const qs = new URLSearchParams(location.search);
+  let token = qs.get('t') || sessionStorage.getItem('ob.token') || '';
+  if (qs.get('t')) {
+    sessionStorage.setItem('ob.token', token);
+    history.replaceState(null, '', location.pathname + (location.hash || '#/overview'));
+  }
+  OB.token = () => token;
+
+  OB.api = async function (path, opts = {}) {
+    const o = { method: opts.method || 'GET', headers: { 'X-OmniBurp-Token': token } };
+    if (opts.body !== undefined) {
+      o.method = opts.method || 'POST';
+      o.headers['Content-Type'] = 'application/json';
+      o.body = JSON.stringify(opts.body);
+    }
+    const r = await fetch(path, o);
+    const text = await r.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+    if (!r.ok) {
+      const err = new Error((data && data.error) || r.status + ' ' + r.statusText);
+      err.status = r.status;
+      throw err;
+    }
+    return data;
+  };
+  OB.post = (path, body) => OB.api(path, { method: 'POST', body: body === undefined ? {} : body });
+  OB.withToken = (path) => path + (path.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(token);
+
+  // ------------------------------------------------------------------ helpers
+  const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  OB.esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ESC[c]);
+  OB.el = function (html) {
+    const t = document.createElement('template');
+    t.innerHTML = html.trim();
+    return t.content.firstElementChild;
+  };
+  OB.$ = (root, sel) => root.querySelector(sel);
+  OB.$$ = (root, sel) => Array.from(root.querySelectorAll(sel));
+  OB.fmt = (n) => (n === undefined || n === null ? '–' : Number(n).toLocaleString());
+  OB.ago = function (ts) {
+    if (!ts) return '–';
+    const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+    if (s < 60) return s + 's ago';
+    if (s < 3600) return Math.round(s / 60) + 'm ago';
+    if (s < 86400) return Math.round(s / 3600) + 'h ago';
+    return new Date(ts).toLocaleString();
+  };
+  OB.dur = (a, b) => (a && b ? ((b - a) / 1000).toFixed(1) + 's' : a ? ((Date.now() - a) / 1000).toFixed(0) + 's' : '');
+  OB.methodBadge = function (m) {
+    const known = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+    return `<span class="badge m-badge m-${known.includes(m) ? m : 'OTHER'}">${OB.esc(m)}</span>`;
+  };
+  OB.statusBadge = function (s) {
+    s = Number(s);
+    const cls = !s ? 'secondary' : s < 300 ? 'success' : s < 400 ? 'info' : s < 500 ? 'warning' : 'danger';
+    return `<span class="badge text-bg-${cls} mono">${s || '–'}</span>`;
+  };
+  OB.flagBadge = (f) => `<span class="badge flag flag-${OB.esc(f)} text-bg-secondary">${OB.esc(f)}</span>`;
+  OB.sevBadge = (s) => `<span class="badge sev-${OB.esc(s)}">${OB.esc(s)}</span>`;
+  OB.jobBadge = function (s) {
+    const map = { queued: 'secondary', running: 'primary', done: 'success', failed: 'danger', cancelled: 'warning' };
+    return `<span class="badge text-bg-${map[s] || 'secondary'}">${OB.esc(s)}</span>${s === 'running' ? ' <span class="spinner-border spinner-border-sm align-middle"></span>' : ''}`;
+  };
+  OB.raw = (s, cls) => `<pre class="raw ${cls || ''}">${OB.esc(s || '')}</pre>`;
+  OB.empty = (msg) => `<div class="empty">${msg}</div>`;
+
+  OB.toast = function (msg, kind) {
+    const t = OB.el(`<div class="toast align-items-center text-bg-${kind || 'secondary'} border-0" role="alert">
+      <div class="d-flex"><div class="toast-body">${OB.esc(msg)}</div>
+      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div></div>`);
+    document.getElementById('ob-toasts').appendChild(t);
+    const bt = new bootstrap.Toast(t, { delay: kind === 'danger' ? 7000 : 3500 });
+    t.addEventListener('hidden.bs.toast', () => t.remove());
+    bt.show();
+  };
+  OB.fail = (e) => OB.toast(e && e.message ? e.message : String(e), 'danger');
+
+  let modal;
+  OB.modal = function (title, html) {
+    document.getElementById('ob-modal-title').textContent = title;
+    const body = document.getElementById('ob-modal-body');
+    body.innerHTML = html;
+    modal = modal || new bootstrap.Modal(document.getElementById('ob-modal'));
+    modal.show();
+    return body;
+  };
+
+  /** Request/response side by side. */
+  OB.reqResp = (req, resp) => `<div class="row g-2"><div class="col-lg-6"><div class="form-label">Request</div>${OB.raw(req, 'tall')}</div>
+      <div class="col-lg-6"><div class="form-label">Response</div>${OB.raw(resp, 'tall')}</div></div>`;
+
+  OB.store = {
+    get(k, d) { try { const v = localStorage.getItem('ob.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('ob.' + k, JSON.stringify(v)); } catch (e) { /* ignore */ } },
+  };
+
+  // ------------------------------------------------------------------ endpoint picker
+  /**
+   * Checkbox list of collected endpoints with search, host filter and an "external only" toggle.
+   * opts: { key, badges(item) -> html, preselect: [ids], onChange(selectedIds) }
+   */
+  OB.picker = function (container, opts) {
+    opts = opts || {};
+    let items = [];
+    const selected = new Set(opts.preselect || []);
+    container.innerHTML = `
+      <div class="d-flex gap-2 mb-2 flex-wrap">
+        <input class="form-control form-control-sm flex-grow-1" style="min-width:140px" placeholder="Search host / path" data-r="q">
+        <select class="form-select form-select-sm" style="width:auto;max-width:200px" data-r="host"><option value="">All hosts</option></select>
+        <div class="form-check form-switch m-0 d-flex align-items-center gap-1"><input class="form-check-input" type="checkbox" data-r="ext"><label class="small">External</label></div>
+      </div>
+      <div class="d-flex justify-content-between align-items-center mb-1 small text-body-secondary">
+        <div><a href="#" data-r="all">select visible</a> · <a href="#" data-r="none">clear</a></div><div data-r="count"></div>
+      </div>
+      <div class="picker-list" data-r="list"></div>`;
+    const $ = (r) => container.querySelector(`[data-r="${r}"]`);
+    const render = () => {
+      const q = $('q').value.trim().toLowerCase();
+      const host = $('host').value;
+      const ext = $('ext').checked;
+      const vis = items.filter((e) => (!host || e.host === host) && (!ext || e.external)
+        && (!q || (e.host + e.path + ' ' + e.method).toLowerCase().includes(q)));
+      const list = $('list');
+      if (!items.length) list.innerHTML = OB.empty('No endpoints collected yet — browse the target through Burp.');
+      else if (!vis.length) list.innerHTML = OB.empty('No endpoint matches the filter.');
+      else list.innerHTML = vis.slice(0, 800).map((e) => `
+        <label class="picker-row" data-id="${OB.esc(e.id)}">
+          <input class="form-check-input" type="checkbox" ${selected.has(e.id) ? 'checked' : ''}>
+          ${OB.methodBadge(e.method)}
+          <div class="path"><span class="ellipsis mono" title="${OB.esc(e.path)}">${OB.esc(e.path)}</span>
+            <span class="host ellipsis">${OB.esc(e.host)}</span></div>
+          <div class="text-nowrap">${opts.badges ? opts.badges(e) : ''}</div>
+        </label>`).join('');
+      $('count').textContent = `${selected.size} selected · ${vis.length}/${items.length} shown`;
+      container._visible = vis;
+    };
+    const fire = () => { render(); if (opts.onChange) opts.onChange(Array.from(selected)); };
+    $('list').addEventListener('change', (ev) => {
+      const row = ev.target.closest('.picker-row');
+      if (!row) return;
+      if (ev.target.checked) selected.add(row.dataset.id); else selected.delete(row.dataset.id);
+      fire();
+    });
+    ['q', 'host', 'ext'].forEach((r) => $(r).addEventListener(r === 'q' ? 'input' : 'change', render));
+    $('all').addEventListener('click', (e) => { e.preventDefault(); (container._visible || []).forEach((i) => selected.add(i.id)); fire(); });
+    $('none').addEventListener('click', (e) => { e.preventDefault(); selected.clear(); fire(); });
+    return {
+      setItems(list) {
+        items = list || [];
+        const ids = new Set(items.map((i) => i.id));
+        Array.from(selected).forEach((id) => { if (!ids.has(id)) selected.delete(id); });
+        const hosts = Array.from(new Set(items.map((i) => i.host))).sort();
+        const cur = $('host').value;
+        $('host').innerHTML = '<option value="">All hosts</option>' + hosts.map((h) => `<option ${h === cur ? 'selected' : ''}>${OB.esc(h)}</option>`).join('');
+        render();
+      },
+      selected: () => Array.from(selected),
+      items: () => items,
+      select(ids) { ids.forEach((i) => selected.add(i)); fire(); },
+    };
+  };
+
+  OB.copy = async function (text, what) {
+    try { await navigator.clipboard.writeText(text); OB.toast((what || 'Text') + ' copied', 'success'); } catch (e) { OB.toast('Clipboard unavailable — select and copy manually', 'warning'); }
+  };
+
+  /** Selecting text inside any request / response viewer offers "Decode selection" (opens the Decoder). */
+  function initSelectionDecode() {
+    const btn = document.getElementById('ob-decode-sel');
+    let pending = '';
+    document.addEventListener('mouseup', (ev) => {
+      if (ev.target === btn) return;
+      setTimeout(() => {
+        const sel = window.getSelection();
+        const text = sel ? sel.toString().trim() : '';
+        const node = sel && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+        if (text.length < 4 || text.length > 200000 || !node || !node.closest('pre.raw, textarea.decodable')) { btn.hidden = true; return; }
+        pending = text;
+        btn.style.left = Math.min(window.innerWidth - 150, ev.clientX + 8) + 'px';
+        btn.style.top = Math.max(8, ev.clientY - 38) + 'px';
+        btn.hidden = false;
+      }, 0);
+    });
+    document.addEventListener('scroll', () => { btn.hidden = true; }, true);
+    btn.addEventListener('mousedown', (ev) => ev.preventDefault());
+    btn.addEventListener('click', () => {
+      btn.hidden = true;
+      if (bootstrap.Modal.getInstance(document.getElementById('ob-modal'))) bootstrap.Modal.getInstance(document.getElementById('ob-modal')).hide();
+      OB.go('decoder', { input: pending });
+    });
+  }
+
+  /** Simple poller that only runs while the view is mounted. */
+  OB.poller = function (fn, ms) {
+    let timer = null, stopped = false;
+    const tick = async () => {
+      if (stopped) return;
+      try { await fn(); } catch (e) { /* keep polling */ }
+      if (!stopped) timer = setTimeout(tick, ms);
+    };
+    tick();
+    return { stop() { stopped = true; clearTimeout(timer); } };
+  };
+
+  // ------------------------------------------------------------------ router & live data
+  let current = null, currentName = null;
+  OB.register = (name, view) => { OB.views[name] = view; };
+  OB.go = (name, state) => {
+    if (state) OB.state[name] = state;
+    if (location.hash === '#/' + name) route(); else location.hash = '#/' + name;
+  };
+
+  function route() {
+    const name = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'overview';
+    const view = OB.views[name] || OB.views.overview;
+    const resolved = OB.views[name] ? name : 'overview';
+    if (current && current.unmount) { try { current.unmount(); } catch (e) { console.error(e); } }
+    document.querySelectorAll('#ob-nav .nav-link').forEach((a) => a.classList.toggle('active', a.dataset.view === resolved));
+    const root = document.getElementById('ob-view');
+    root.innerHTML = '';
+    window.scrollTo(0, 0);
+    current = view;
+    currentName = resolved;
+    document.title = 'OmniBurp · ' + (view.title || resolved);
+    try { view.mount(root, OB.state[resolved] || {}); } catch (e) { console.error(e); root.innerHTML = `<div class="alert alert-danger">${OB.esc(e.message)}</div>`; }
+    OB.state[resolved] = {};
+  }
+
+  let lastVersion = null;
+  async function pollStats() {
+    try {
+      const s = await OB.api('/api/stats');
+      document.getElementById('ob-live').innerHTML = `<span class="text-success">●</span> live · ${OB.fmt(s.endpoints)} endpoints`;
+      document.getElementById('ob-banner').innerHTML = '';
+      if (lastVersion !== null && s.version !== lastVersion && current && current.onData) current.onData(s);
+      lastVersion = s.version;
+      OB.stats = s;
+    } catch (e) {
+      document.getElementById('ob-live').innerHTML = '<span class="text-danger">●</span> offline';
+      if (e.status === 401) {
+        document.getElementById('ob-banner').innerHTML = `<div class="alert alert-warning m-3">Missing or invalid access token.
+          Open the dashboard with the URL printed in Burp → Extensions → OmniBurp → Output (it ends with <code>?t=…</code>).</div>`;
+      }
+    }
+  }
+
+  // theme
+  function applyTheme(t) {
+    document.documentElement.setAttribute('data-bs-theme', t);
+    OB.theme = t;
+    if (current && current.onTheme) current.onTheme(t);
+  }
+  OB.isDark = () => document.documentElement.getAttribute('data-bs-theme') === 'dark';
+
+  OB.start = function () {
+    applyTheme(OB.store.get('theme', 'dark'));
+    document.getElementById('ob-theme').addEventListener('click', () => {
+      const t = OB.isDark() ? 'light' : 'dark';
+      OB.store.set('theme', t);
+      applyTheme(t);
+    });
+    window.addEventListener('hashchange', route);
+    initSelectionDecode();
+    route();
+    pollStats();
+    setInterval(pollStats, 2000);
+  };
+})();

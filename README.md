@@ -1,1 +1,179 @@
 # OmniBurp
+
+Burp Suite(Montoya API) 확장. 프록시를 지나는 API 트래픽을 수집해 **OpenAPI 3.0** 명세로 정리하고,
+로컬 브라우저 대시보드에서 엔드포인트 탐색, 통합 스캐너(체크박스로 점검 항목 선택), 퍼징(ffuf), JWT 분석·위조,
+매직 디코더, 호출 흐름 분석을 수행합니다.
+
+| 뷰 | 내용 |
+|---|---|
+| Overview | 수집 통계, 메서드/상태/호스트 분포, 플래그 요약 |
+| Endpoints | 경로 템플릿(`/users/{userId}`), 파라미터·스키마·응답 샘플, 플래그 필터(저장 가능) |
+| Fuzzer | 삽입 지점 선택(`${fuzz}` 미리보기) → 페이로드(사전/브루트/표현식) → 매처/필터 → ffuf 실행 |
+| **Scanner** | 대상 선택 → 취약점 분류별 체크박스로 점검 선택(옵션은 인라인) → 한 작업에서 순차 실행 → 결과 하나로 병합(심각도·점검·검색 필터, 요청/응답 상세) |
+| JWT | 트래픽에서 관찰된 토큰 목록, 디코드, 헤더/페이로드 편집 후 재서명(HS/RS/PS/ES/none, 키 생성), 검증, 약한 시크릿 크랙, 공격 변형 생성, 캡처 요청에 재전송 |
+| Decoder | 매직 디코드(URL·Base64/URL-safe·Hex·HTML·유니코드 이스케이프·gzip/zlib·Base32·JWT 중첩 자동 해제, 직렬화 포맷 탐지) + 수동 변환 체인. 요청/응답 뷰어에서 텍스트를 선택하면 **Decode selection** 버튼 표시 |
+| Flow | 페이지→API, API→API 체인 그래프(Cytoscape) |
+| Export | OpenAPI YAML/JSON 미리보기·다운로드(호스트/엔드포인트 선택) |
+| Settings | 프록시(Burp 포트 자동 감지), 도구 경로·버전, 원클릭 설치, 스레드/레이트/타임아웃 |
+
+사이드바는 **Attack**(Scanner, Fuzzer) · **Utilities**(JWT, Decoder) · **Analysis**(Flow, Export) · **System**으로 묶여 있으며,
+새 점검 기능은 사이드바가 아니라 Scanner의 체크박스 목록에 추가됩니다.
+
+### Scanner 점검 목록
+
+| 분류 | 점검 | 엔진 | 내용 |
+|---|---|---|---|
+| Access control | IDOR / access control | 내장 | 세션 교체·익명 재전송·ID 치환, 유사도 판정. 익명으로 열려 있는 공개 엔드포인트는 IDOR로 보지 않음 |
+| Authentication & tokens | JWT attacks | 내장 | 만료 없음/alg none(수동), 약한 HMAC 시크릿 크랙, 서명 미검증·alg=none 수락·만료 토큰 수락(능동) |
+| Injection | SQL injection | 내장 | 오류 기반(DB 오류 시그니처) + 불리언 기반(참/거짓 응답 비교, 2회 확인) |
+| Injection | sqlmap | 외부 | 캡처 요청을 `-r`로 전달, 프록시 경유, 타임아웃 감시 |
+| Injection | Template injection (SSTI) | 내장 | 10가지 템플릿 문법 산술 평가 + 엔진 지문(Jinja2·Tornado·Twig/Nunjucks·Mako·FreeMarker·ERB 등) |
+| Injection | SSTImap | 외부 | 파라미터 단위 SSTImap 실행 |
+| Injection | Prototype pollution (server-side) | 내장 | JSON `__proto__`/`constructor.prototype` — `json spaces` 들여쓰기 변화, 상속 속성 노출, 쿼리 문자열 경로. 탐지 후 원복 |
+| Deserialization | Insecure deserialization | 내장 | Java/.NET/ViewState/pickle/Ruby Marshal/PHP/node-serialize/YAML 탐지(원본·URL·Base64·Hex·gzip 래핑), 손상 객체 주입 오류 확인, Jackson `@class`·fastjson `@type`·Json.NET `$type` 다형성 타입 프로브 |
+| Deserialization | ysoserial (Java gadget) | 외부 | Java 직렬화 지점에 ysoserial 가젯을 생성·재전송해 역직렬화 싱크 확정. 기본 가젯은 **URLDNS**(조회만 수행, 코드 실행 없음) |
+| Framework / misconfiguration | Framework exposure & fingerprint | 내장 | Spring·Express·Django·Laravel·Rails·ASP.NET 등 지문, Actuator·.git·.env·GraphQL introspection·Swagger·H2 console·pprof 등 25개 경로(soft-404 비교), 디버그 페이지·스택 트레이스 |
+| Known vulnerabilities (CVE) | Nuclei templates | 외부 | 심각도/태그/템플릿 지정, 지문 기반 태그 자동 선택 옵션 |
+
+수집기는 엔드포인트에 `jwt`·`serialized`·`encoded` 플래그를 붙이고, 엔드포인트 상세의 **Decoded** 탭에서 파라미터·쿠키·인증 헤더 값을
+자동 디코드해 보여줍니다.
+
+## 한 번에 설치
+
+필요한 환경(JDK 21·Go·Python 3·Git)과 외부 도구(ffuf·nuclei·sqlmap·SSTImap·ysoserial)를 설치하고 jar까지 빌드하는 스크립트가 있습니다. 다시 실행해도 안전합니다(기존 설치 재사용, 클론 업데이트).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+```
+
+```bash
+scripts/setup.sh
+```
+
+Python 도구 의존성은 도구 폴더의 전용 가상환경에만 설치되어 사용자 Python을 바꾸지 않습니다. 사전 설치를 건너뛰려면 `-SkipPrereqs`(PowerShell) / `SKIP_PREREQS=1`(bash), 빌드를 건너뛰려면 `-SkipBuild` / `SKIP_BUILD=1`.
+
+## 빌드
+
+요구 사항: JDK 21. (Gradle 래퍼 포함)
+
+```powershell
+.\gradlew.bat build
+```
+
+산출물: `build/libs/omniburp-all.jar` (Jackson은 `com.omniburp.shaded.*`로 재배치되어 포함, Montoya API는 미포함)
+
+> **Windows 참고** — 일부 환경에서 JDK NIO가 `Unable to establish loopback connection`으로 실패합니다.
+> 이때는 유닉스 도메인 소켓 임시 경로를 지정하세요.
+>
+> ```powershell
+> $env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=$HOME\.jtmp"
+> ```
+
+## Burp에 로드
+
+1. Burp Suite → **Extensions → Add** → Type: Java → `build/libs/omniburp-all.jar`
+2. **OmniBurp** 탭에 대시보드 URL(토큰 포함)이 표시됩니다. **Open**으로 브라우저에서 엽니다.
+3. 브라우저/앱 트래픽을 Burp 프록시로 보내면 엔드포인트가 실시간으로 수집됩니다.
+   - Burp Target Scope가 설정되어 있으면 스코프 안의 요청만 수집합니다.
+   - 정적 리소스는 제외하고, 페이지 요청은 Flow 그래프용으로만 기록합니다.
+
+대시보드는 `127.0.0.1`의 17860–17862 포트(모두 사용 중이면 임의 포트)에서 열립니다.
+
+## 개발용 서버 (Burp 없이)
+
+데모 트래픽(alice/bob/admin 세션, 외부 호스트 포함)을 채운 대시보드를 단독 실행합니다.
+
+```powershell
+java -cp build\libs\omniburp-all.jar com.omniburp.DevServer --port 17999
+```
+
+- `--no-demo` : 빈 저장소로 시작
+- 설정은 `~/.omniburp/dev-settings.json`에 저장됩니다. (Burp 안에서는 Burp preferences `omniburp.settings`)
+
+## 외부 도구
+
+OmniBurp는 도구를 **번들하지 않고** 외부 프로세스로 실행합니다. 모든 도구 트래픽은 설정된 프록시(기본 `127.0.0.1:8080`)를
+경유하며, `X-OmniBurp-Tool` 헤더가 붙어 수집 대상에서 제외됩니다.
+
+| 도구 | 용도 | 탐색 위치 / 설치 |
+|---|---|---|
+| [ffuf](https://github.com/ffuf/ffuf) | Fuzzer | PATH, `~/go/bin`, `~/.omniburp/tools/bin` / `go install` |
+| [nuclei](https://github.com/projectdiscovery/nuclei) | Scanner → Nuclei | 위와 동일 / `go install` |
+| [sqlmap](https://github.com/sqlmapproject/sqlmap) | Scanner → sqlmap | `~/.omniburp/tools/sqlmap` / `git clone` (Python 3 필요, 추가 의존성 없음) |
+| [ysoserial](https://github.com/frohoff/ysoserial) | Scanner → ysoserial | `~/.omniburp/tools/ysoserial/ysoserial-all.jar` / 릴리스 jar 다운로드 (Java 필요; Java 9+에서는 `--add-opens` 자동 적용) |
+| [SSTImap](https://github.com/vladko312/SSTImap) | Scanner → SSTImap | `~/.omniburp/tools/SSTImap` / `git clone` + 도구 전용 venv(`.venv`)에 `requirements.txt` 설치 (Python 3 필요) |
+
+Python 도구의 의존성은 도구 폴더의 전용 가상환경에 설치되므로 사용자 Python 패키지 버전을 바꾸지 않습니다.
+
+Settings 뷰의 **Install** 버튼은 위 방식으로 설치를 시도합니다. Go가 없거나 실행이 막힌 환경에서는 공식 릴리스 바이너리를
+`~/.omniburp/tools/bin`에 직접 두면 됩니다.
+
+> 프록시 포트가 Burp가 아닌 다른 프로세스(예: WSL relay)에 잡혀 있으면 도구 요청이 멈추거나 모두 실패합니다.
+> 작업 시작 시 경고가 표시되며, **Settings → Auto-detect Burp port**로 실제 Burp 리스너를 찾을 수 있습니다.
+
+## 보안 모델
+
+- 대시보드는 루프백에만 바인딩됩니다.
+- 모든 `/api/*` 요청은 무작위 토큰(`X-OmniBurp-Token` 헤더 또는 `?t=`)이 필요합니다.
+- `Host` 헤더를 검사해 DNS 리바인딩을 차단합니다.
+- CSP `script-src 'self'` — 인라인 스크립트 없음, 프런트엔드 라이브러리는 jar에 포함(외부 CDN 미사용).
+- 스캔/퍼징은 **허가받은 대상에만** 사용하세요.
+
+## 구조
+
+```
+com.omniburp
+├─ OmniBurpExtension / OmniBurpCore / DevServer
+├─ collect   트래픽 정규화, 경로 템플릿, 스키마 추론, 인증 감지, ApiRepository
+├─ openapi   OpenAPI 3.0.3 내보내기
+├─ fuzz      삽입 지점, 페이로드 생성, 매처, ffuf 엔진
+├─ idor      세션 교체·ID 치환 엔진, 유사도
+├─ scan      ScanCheck 플러그인, ScanManager(작업·병합), Finding, OptionSpec
+│  └─ checks IDOR, JWT, SQLi, sqlmap, SSTI, SSTImap, Prototype pollution, Deserialization, ysoserial, Framework, Nuclei
+├─ jwt       JWT 파싱·서명(HS/RS/PS/ES)·키(PEM/JWK)·공격 변형·크랙
+├─ decode    코덱, 매직 디코더, 변환 체인, 직렬화 포맷 탐지
+├─ flow      흐름 그래프 빌더
+├─ tools     외부 프로세스 실행, 툴체인 탐색·설치
+├─ settings  AppSettings, Burp 프록시 감지
+├─ server    대시보드 HTTP 서버 / REST API
+└─ burp      Montoya 어댑터(수집기, HTTP 송신, Swing 탭)
+```
+
+### 점검 추가하기
+
+`ScanCheck`를 구현해 `OmniBurpCore`에서 `scans.register(...)`로 등록하면 Scanner에 체크박스로 나타납니다.
+`category()`가 그룹을, `options()`(`OptionSpec.bool/number/text/select/multi`)가 인라인 옵션 UI를 결정하므로 프런트엔드 수정은 필요 없습니다.
+요청은 `ctx.send(...)`(도구 마커 헤더 자동 부착), 결과는 `ctx.finding(Finding.of(...))`, 외부 프로세스는 `ToolRunner`를 사용하세요.
+
+## 취약 랩 (로컬 QA 대상)
+
+테스트 소스에 의도적으로 취약한 로컬 서버 3종이 있습니다. 모두 `127.0.0.1`에만 바인딩됩니다.
+
+| 랩 | 언어 | 취약점 | 안전한 비교 대상 |
+|---|---|---|---|
+| `VulnLab` | Java (H2 DB, Jackson) | SQLi(오류/불리언), JWT(약한 시크릿·alg none·서명 미검증·만료 무시), IDOR, Java 역직렬화 쿠키(ysoserial 가젯 포함), Jackson `@class`, Actuator/.git/GraphQL/OpenAPI 노출, 스택 트레이스 | Prepared statement 검색, 소유자 확인 리소스 |
+| `py_lab.py` | Python (Jinja2) | SSTI(쿼리·JSON), pickle 쿠키 | 템플릿 변수로 전달하는 엔드포인트 |
+| `pp_lab.js` | Node.js | 프로토타입 오염(재귀 merge, 쿼리 파서) | `__proto__`를 거르는 merge |
+
+역직렬화 지점은 허용 목록 필터로 제한되어 증상(오류)은 그대로 보이지만 코드 실행에는 쓸 수 없습니다. Jinja2 SSTI는 실제로 동작하므로 랩은 로컬 테스트용으로만 실행하세요.
+
+```powershell
+.\gradlew.bat runLab
+```
+
+세 랩을 띄우고, 사용자 브라우징처럼 트래픽을 수집한 대시보드(`http://127.0.0.1:17998/?t=…`)를 엽니다. Python(jinja2)·Node가 없으면 해당 랩은 건너뜁니다.
+
+## 테스트
+
+```powershell
+.\gradlew.bat test
+```
+
+- `CoreSmokeTest` — 템플릿, 스키마, 페이로드, OpenAPI, 파서
+- `E2eLocalServerTest` — 실제 대시보드 서버(토큰·Host 검사, 자산, 수집, 내보내기, 설정, Scanner 카탈로그/검증, IDOR 점검, 흐름)
+- `LabE2eTest` — 취약 랩 대상 기능별 E2E: 수집 플래그·토큰 추적, SQLi, SSTI, 프로토타입 오염, 역직렬화, 프레임워크 노출, JWT 점검,
+  JWT 도구(크랙·위조·재전송·RS/ES 서명), 디코더, IDOR, 다중 점검 병합 — 각 점검은 안전한 비교 대상에서 오탐이 없어야 통과
+- `ExternalToolsE2eTest` — 실제 nuclei·sqlmap·SSTImap을 테스트 프록시 경유로 랩에 실행 (도구가 없으면 건너뜀)
+- `FfufFlowTest` — 실제 ffuf를 테스트 프록시 경유로 실행 (ffuf 없으면 건너뜀)
+
+서드파티 구성 요소는 [SBOM.md](SBOM.md)를 참고하세요.

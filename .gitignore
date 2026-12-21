@@ -1,0 +1,18 @@
+.gradle/
+build/
+out/
+.idea/
+*.iml
+.vscode/
+*.class
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+
+# Claude Code session & memory data (never distribute)
+.claude/
+
+# Local tool/runtime dirs (live under $HOME, listed for safety if run in-tree)
+.omniburp/
+.jtmp/

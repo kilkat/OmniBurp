@@ -1,0 +1,48 @@
+package com.omniburp.settings;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/** Persists a settings blob. Burp uses its preferences store; the DevServer uses a file. */
+public interface SettingsStore {
+    String load();
+
+    void save(String value);
+
+    static SettingsStore memory() {
+        return new SettingsStore() {
+            private String v;
+
+            public String load() {
+                return v;
+            }
+
+            public void save(String value) {
+                v = value;
+            }
+        };
+    }
+
+    static SettingsStore file(Path p) {
+        return new SettingsStore() {
+            public String load() {
+                try {
+                    return Files.exists(p) ? Files.readString(p, StandardCharsets.UTF_8) : null;
+                } catch (IOException e) {
+                    return null;
+                }
+            }
+
+            public void save(String value) {
+                try {
+                    Files.createDirectories(p.getParent());
+                    Files.writeString(p, value, StandardCharsets.UTF_8);
+                } catch (IOException ignored) {
+                    // best effort
+                }
+            }
+        };
+    }
+}
