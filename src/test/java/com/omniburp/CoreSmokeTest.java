@@ -66,6 +66,34 @@ class CoreSmokeTest {
     }
 
     @Test
+    void capturesAspxFetchAndPostAsEndpoints() {
+        ApiRepository repo = new ApiRepository();
+        // A classic ASP.NET WebForms postback: a POST that navigates the document (Sec-Fetch-Dest:
+        // document) and answers with HTML. It is real attack surface and must land as an endpoint,
+        // not be filed away as a page view, while the framework plumbing fields are dropped.
+        ObservedExchange post = ObservedExchange.of("POST", "https://app.test/Account/Login.aspx", 200, "<html><body>ok</body></html>")
+                .header("Sec-Fetch-Dest", "document")
+                .body("application/x-www-form-urlencoded", "__VIEWSTATE=%2FwEPDw&__EVENTVALIDATION=%2FwEdAA&username=alice&password=secret");
+        assertTrue(repo.record(post), "aspx form post is recorded");
+        Endpoint ep = repo.endpoints().stream()
+                .filter(e -> e.method.equals("POST") && e.path.equals("/Account/Login.aspx")).findFirst().orElseThrow();
+        assertTrue(ep.params.containsKey("BODY:username"), "application fields are captured");
+        assertTrue(ep.params.containsKey("BODY:password"));
+        assertFalse(ep.params.containsKey("BODY:__VIEWSTATE"), "WebForms plumbing is dropped");
+        assertFalse(ep.params.containsKey("BODY:__EVENTVALIDATION"));
+
+        // A GET fetch for an HTML fragment, flagged by an ASP.NET AJAX marker, is an API call.
+        assertEquals(ApiRepository.Kind.API, ApiRepository.classify(
+                ObservedExchange.of("GET", "https://app.test/Widget.aspx", 200, "<div>frag</div>").header("X-MicrosoftAjax", "Delta=true")));
+        // A fetch() GET (Sec-Fetch-Dest: empty) returning HTML is an API call, not a page.
+        assertEquals(ApiRepository.Kind.API, ApiRepository.classify(
+                ObservedExchange.of("GET", "https://app.test/Data.ashx", 200, "<x/>").header("Sec-Fetch-Dest", "empty")));
+        // A plain top-level document load returning HTML is still a page.
+        assertEquals(ApiRepository.Kind.PAGE, ApiRepository.classify(
+                ObservedExchange.of("GET", "https://app.test/Home.aspx", 200, "<html></html>").header("Sec-Fetch-Dest", "document")));
+    }
+
+    @Test
     void exportsValidOpenApi() throws Exception {
         ApiRepository repo = new ApiRepository();
         DemoData.seed(repo, "https://shop.example.test");

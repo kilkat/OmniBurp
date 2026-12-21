@@ -50,6 +50,8 @@ public class ApiRepository {
             "authorization", "proxy-authorization", "keep-alive", "x-requested-with", "range", "via",
             "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", TOOL_HEADER.toLowerCase(Locale.ROOT));
     private static final Pattern NOISE_COOKIE = Pattern.compile("(?i)^(_ga.*|_gid|_gat.*|_fbp|_fbc|_gcl.*|_hj.*|__utm.*|ajs_.*|amplitude.*|mp_.*|_clck|_clsk|optimizely.*|__cf_bm|cf_clearance)$");
+    // ASP.NET WebForms postback plumbing — framework state, not application parameters worth fuzzing.
+    private static final Pattern NOISE_PARAM = Pattern.compile("(?i)^(__VIEWSTATE.*|__EVENTVALIDATION|__EVENTTARGET|__EVENTARGUMENT|__LASTFOCUS|__ASYNCPOST|__SCROLLPOSITION[XY])$");
     public static final Pattern ID_NAME = Pattern.compile(
             "(?i)(^id$|_id$|id$|^uid$|uuid|guid|user|account|owner|member|customer|order|invoice|profile|doc(ument)?|file|tenant|org|group|project)");
     private static final Pattern SENSITIVE_PATH = Pattern.compile(
@@ -114,12 +116,29 @@ public class ApiRepository {
                 || ct.contains("text/css") || ct.contains("javascript") || ct.contains("ecmascript")) {
             return Kind.STATIC;
         }
+
+        // A state-changing method is attack surface worth tracking as an endpoint, even when the
+        // response is a full HTML page. ASP.NET WebForms / classic form posts navigate the document
+        // (Sec-Fetch-Dest: document) yet are exactly the "internal fetch/POST" calls to capture, so
+        // they must not be filed away as a plain page view.
+        String method = Text.nz(ex.method).toUpperCase(Locale.ROOT);
+        boolean mutating = !method.isEmpty() && !method.equals("GET") && !method.equals("HEAD");
+        if (mutating) return Kind.API;
+
         String dest = Text.nz(ex.requestHeader("Sec-Fetch-Dest")).toLowerCase(Locale.ROOT);
+        String mode = Text.nz(ex.requestHeader("Sec-Fetch-Mode")).toLowerCase(Locale.ROOT);
         String accept = Text.nz(ex.requestHeader("Accept")).toLowerCase(Locale.ROOT);
-        boolean xhr = ex.requestHeader("X-Requested-With") != null || accept.contains("json")
-                || "empty".equals(dest);
+        String reqCt = Text.nz(ex.requestHeader("Content-Type")).toLowerCase(Locale.ROOT);
+        // fetch()/XHR markers, including ASP.NET AJAX (UpdatePanel sends X-MicrosoftAjax).
+        boolean xhr = ex.requestHeader("X-Requested-With") != null
+                || ex.requestHeader("X-MicrosoftAjax") != null
+                || accept.contains("json") || accept.contains("/xml") || accept.contains("+xml")
+                || reqCt.contains("json")
+                || "empty".equals(dest) || "cors".equals(mode);
+        if (xhr) return Kind.API;
         if (dest.equals("document") || dest.equals("iframe")) return Kind.PAGE;
-        if (ct.contains("text/html") && "GET".equalsIgnoreCase(ex.method) && !xhr) return Kind.PAGE;
+        if (ct.contains("text/html")) return Kind.PAGE;
+        // A GET that returns data (JSON, XML, text, …) with no page/XHR signal is still an API call.
         return Kind.API;
     }
 
@@ -240,7 +259,10 @@ public class ApiRepository {
             if (ep.requestContentType == null) ep.requestContentType = "application/json";
             collectLeaves(json, "", ep, tag, 0);
         } else if (ct.contains("x-www-form-urlencoded") || (ct.isEmpty() && body.contains("="))) {
-            List<String[]> pairs = RawRequest.parsePairs(body.trim());
+            List<String[]> pairs = new ArrayList<>();
+            for (String[] p : RawRequest.parsePairs(body.trim())) {
+                if (!NOISE_PARAM.matcher(p[0]).matches()) pairs.add(p);
+            }
             ep.requestSchema = SchemaInferer.merge(ep.requestSchema, SchemaInferer.fromPairs(pairs));
             for (String[] p : pairs) observe(ep, ParamLocation.BODY, p[0], p[1], tag);
         }
