@@ -15,8 +15,17 @@ final class ToolRunner {
     private ToolRunner() {}
 
     static int run(ScanContext ctx, List<String> cmd, Path cwd, Map<String, String> env, Consumer<String> stdout) throws Exception {
+        return run(ctx, cmd, cwd, env, stdout, null);
+    }
+
+    /** As {@link #run}, but lets the caller observe stderr lines too (still logged via the context). */
+    static int run(ScanContext ctx, List<String> cmd, Path cwd, Map<String, String> env, Consumer<String> stdout, Consumer<String> stderr) throws Exception {
         ctx.command(Procs.display(cmd));
-        Process p = Procs.stream(cmd, cwd, env == null ? Map.of() : env, line -> stdout.accept(stripAnsi(line)), line -> ctx.log(stripAnsi(line)));
+        Process p = Procs.stream(cmd, cwd, env == null ? Map.of() : env, line -> stdout.accept(stripAnsi(line)), line -> {
+            String s = stripAnsi(line);
+            ctx.log(s);
+            if (stderr != null) stderr.accept(s);
+        });
         ctx.track(p);
         try {
             int exit = p.waitFor();

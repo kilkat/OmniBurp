@@ -29,7 +29,7 @@
 
   function authCell(e) {
     if (e.authTypes && e.authTypes.length) return e.authTypes.map((t) => `<span class="badge text-bg-success">${OB.esc(t)}</span>`).join(' ');
-    return '<span class="badge text-bg-secondary">none</span>';
+    return `<span class="badge text-bg-secondary">${OB.t('none')}</span>`;
   }
 
   function renderSelectors() {
@@ -37,20 +37,20 @@
     const flags = Array.from(new Set(items.flatMap((e) => e.flags || []))).sort();
     const hs = OB.$(root, '#ep-host'), fs = OB.$(root, '#ep-flag');
     const ch = hs.value, cf = fs.value;
-    hs.innerHTML = '<option value="">All hosts</option>' + hosts.map((h) => `<option>${OB.esc(h)}</option>`).join('');
-    fs.innerHTML = '<option value="">All flags</option>' + flags.map((f) => `<option>${OB.esc(f)}</option>`).join('');
+    hs.innerHTML = `<option value="">${OB.t('All hosts')}</option>` + hosts.map((h) => `<option>${OB.esc(h)}</option>`).join('');
+    fs.innerHTML = `<option value="">${OB.t('All flags')}</option>` + flags.map((f) => `<option>${OB.esc(f)}</option>`).join('');
     hs.value = hosts.includes(ch) ? ch : '';
     fs.value = flags.includes(cf) ? cf : '';
     const saved = OB.store.get('filters', []);
-    OB.$(root, '#ep-saved').innerHTML = '<option value="">Saved filters…</option>' + saved.map((s, i) => `<option value="${i}">${OB.esc(s.name)}</option>`).join('');
+    OB.$(root, '#ep-saved').innerHTML = `<option value="">${OB.t('Saved filters…')}</option>` + saved.map((s, i) => `<option value="${i}">${OB.esc(s.name)}</option>`).join('');
   }
 
   function renderTable() {
     const vis = visible();
-    OB.$(root, '#ep-count').textContent = `${vis.length} of ${items.length}`;
+    OB.$(root, '#ep-count').textContent = OB.t('{a} of {b}').replace('{a}', vis.length).replace('{b}', items.length);
     const body = OB.$(root, '#ep-body');
     if (!vis.length) {
-      body.innerHTML = `<tr><td colspan="6">${OB.empty(items.length ? 'No endpoint matches the filter.' : 'No endpoints collected yet. Browse the target with Burp\'s proxy enabled.')}</td></tr>`;
+      body.innerHTML = `<tr><td colspan="6">${OB.empty(items.length ? OB.t('No endpoint matches the filter.') : OB.t("No endpoints collected yet. Browse the target with Burp's proxy enabled."))}</td></tr>`;
       return;
     }
     body.innerHTML = vis.map((e) => `<tr data-id="${e.id}" class="${e.id === selectedId ? 'selected' : ''}">
@@ -77,37 +77,37 @@
         <span>${OB.methodBadge(e.method)} <span class="mono">${OB.esc(e.path)}</span></span>
         <button class="btn-close btn-sm" id="ep-close" title="Close"></button></div>
       <div class="card-body">
-        <dl class="kv mb-2"><dt>Origin</dt><dd class="mono">${OB.esc(e.origin)}</dd>
-          <dt>Hits</dt><dd>${e.hits} · auth ${e.authHits} · anon ${e.anonHits}</dd>
-          <dt>Sessions</dt><dd class="mono">${(e.sessionTags || []).map(OB.esc).join(', ') || '–'}</dd>
-          <dt>Last seen</dt><dd>${OB.ago(e.lastSeen)}</dd>
-          <dt>Flags</dt><dd>${(e.flags || []).map(OB.flagBadge).join('') || '–'}</dd></dl>
+        <dl class="kv mb-2"><dt>${OB.t('Origin')}</dt><dd class="mono">${OB.esc(e.origin)}</dd>
+          <dt>${OB.t('Hits')}</dt><dd>${e.hits} · ${OB.t('auth')} ${e.authHits} · ${OB.t('anon')} ${e.anonHits}</dd>
+          <dt>${OB.t('Sessions')}</dt><dd class="mono">${(e.sessionTags || []).map(OB.esc).join(', ') || '–'}</dd>
+          <dt>${OB.t('Last seen')}</dt><dd>${OB.ago(e.lastSeen)}</dd>
+          <dt>${OB.t('Flags')}</dt><dd>${(e.flags || []).map(OB.flagBadge).join('') || '–'}</dd></dl>
         <div class="d-flex gap-2 mb-3 flex-wrap">
-          <button class="btn btn-sm btn-accent" data-act="scanner">Scan</button>
-          <button class="btn btn-sm btn-outline-secondary" data-act="fuzzer">Fuzz</button>
+          <button class="btn btn-sm btn-accent" data-act="scanner">${OB.t('Scan')}</button>
+          <button class="btn btn-sm btn-outline-secondary" data-act="fuzzer">${OB.t('Fuzz')}</button>
           ${(e.flags || []).includes('jwt') ? '<button class="btn btn-sm btn-outline-secondary" data-act="jwt">JWT</button>' : ''}
-          <button class="btn btn-sm btn-outline-secondary" data-act="flow">Flow</button>
+          <button class="btn btn-sm btn-outline-secondary" data-act="flow">${OB.t('Flow')}</button>
           <a class="btn btn-sm btn-outline-secondary" target="_blank" href="${OB.withToken('/api/openapi.yaml?download=1&ids=' + e.id)}">OpenAPI</a></div>
         <ul class="nav nav-tabs" role="tablist">
-          <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#ept-params" type="button">Params (${params.length})</button></li>
-          <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-samples" type="button">Request / Response</button></li>
-          <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-schema" type="button">Schemas</button></li>
-          <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-decoded" type="button" id="ep-dec-tab">Decoded</button></li>
+          <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#ept-params" type="button">${OB.t('Params')} (${params.length})</button></li>
+          <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-samples" type="button">${OB.t('Request / Response')}</button></li>
+          <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-schema" type="button">${OB.t('Schemas')}</button></li>
+          <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-decoded" type="button" id="ep-dec-tab">${OB.t('Decoded')}</button></li>
         </ul>
         <div class="tab-content pt-2">
           <div class="tab-pane fade show active" id="ept-params">
-            ${params.length ? `<table class="table table-sm"><thead><tr><th>In</th><th>Name</th><th>Type</th><th>Examples</th></tr></thead><tbody>
+            ${params.length ? `<table class="table table-sm"><thead><tr><th>${OB.t('In')}</th><th>${OB.t('Name')}</th><th>${OB.t('Type')}</th><th>${OB.t('Examples')}</th></tr></thead><tbody>
               ${params.map((p) => `<tr><td><span class="badge text-bg-secondary">${p.location.toLowerCase()}</span></td><td class="mono ellip" style="width:30%" title="${OB.esc(p.name)}">${OB.esc(p.name)}</td>
               <td class="mono">${OB.esc(p.type)}${p.format ? ' <span class="text-body-secondary">(' + OB.esc(p.format) + ')</span>' : ''}</td>
-              <td class="mono ellip" style="width:40%" title="${OB.esc((p.examples || []).join(', '))}">${OB.esc((p.examples || []).join(', '))}</td></tr>`).join('')}</tbody></table>` : OB.empty('No parameters')}
+              <td class="mono ellip" style="width:40%" title="${OB.esc((p.examples || []).join(', '))}">${OB.esc((p.examples || []).join(', '))}</td></tr>`).join('')}</tbody></table>` : OB.empty(OB.t('No parameters'))}
           </div>
           <div class="tab-pane fade" id="ept-samples">
             ${samples.length ? `<select class="form-select form-select-sm mb-2" id="ep-sample">${samples.map((s, i) => `<option value="${i}">${OB.esc(new Date(s.ts).toLocaleTimeString())} · ${s.status} · ${OB.esc(s.sessionTag)} · ${OB.esc(s.url)}</option>`).join('')}</select>
-              <div id="ep-sample-body"></div>` : OB.empty('No samples')}
+              <div id="ep-sample-body"></div>` : OB.empty(OB.t('No samples'))}
           </div>
           <div class="tab-pane fade" id="ept-schema">
-            <div class="form-label">Request body ${OB.esc(e.requestContentType || '')}</div>${OB.raw(e.requestSchema ? JSON.stringify(e.requestSchema, null, 2) : '(none)')}
-            ${Object.entries(e.responses || {}).map(([st, r]) => `<div class="form-label mt-2">Response ${OB.statusBadge(st)} ${OB.esc(r.contentType || '')} · ${r.count}x</div>${OB.raw(r.schema ? JSON.stringify(r.schema, null, 2) : '(no JSON schema)')}`).join('')}
+            <div class="form-label">${OB.t('Request body')} ${OB.esc(e.requestContentType || '')}</div>${OB.raw(e.requestSchema ? JSON.stringify(e.requestSchema, null, 2) : '(none)')}
+            ${Object.entries(e.responses || {}).map(([st, r]) => `<div class="form-label mt-2">${OB.t('Response')} ${OB.statusBadge(st)} ${OB.esc(r.contentType || '')} · ${r.count}x</div>${OB.raw(r.schema ? JSON.stringify(r.schema, null, 2) : '(no JSON schema)')}`).join('')}
           </div>
           <div class="tab-pane fade" id="ept-decoded">${OB.empty('Loading…')}</div>
         </div></div></div>`;
@@ -139,14 +139,14 @@
     let list = [];
     try { list = await OB.api('/api/endpoints/' + encodeURIComponent(id) + '/decoded'); } catch (err) { box.innerHTML = OB.empty(OB.esc(err.message)); return; }
     if (selectedId !== id) return;
-    OB.$(panel, '#ep-dec-tab').textContent = `Decoded (${list.length})`;
-    if (!list.length) { box.innerHTML = OB.empty('No encoded values found in parameters, cookies or auth headers.'); return; }
+    OB.$(panel, '#ep-dec-tab').textContent = OB.t('Decoded') + ' (' + list.length + ')';
+    if (!list.length) { box.innerHTML = OB.empty(OB.t('No encoded values found in parameters, cookies or auth headers.')); return; }
     box.innerHTML = list.map((d, i) => `<div class="mb-3">
         <div class="d-flex align-items-center gap-2 mb-1 flex-wrap"><span class="badge text-bg-secondary">${OB.esc(d.where)}</span>
           <span class="chip">${OB.esc(d.chain || 'detected')}</span>
           ${d.serialized ? `<span class="badge text-bg-danger">${OB.esc(d.serialized)}</span>` : ''}
           ${(d.hints || []).map((h) => `<span class="badge text-bg-info">${OB.esc(h)}</span>`).join('')}
-          <button class="btn btn-sm btn-link ms-auto p-0" data-dec="${i}">Open in Decoder</button></div>
+          <button class="btn btn-sm btn-link ms-auto p-0" data-dec="${i}">${OB.t('Open in Decoder')}</button></div>
         <div class="small mono text-body-secondary ellipsis" title="${OB.esc(d.input)}">${OB.esc(d.input)}</div>
         ${OB.raw(d.output)}</div>`).join('');
     box.addEventListener('click', (ev) => {
@@ -155,7 +155,7 @@
     });
   }
 
-  const placeholder = () => `<div class="card"><div class="card-body">${OB.empty('Select an endpoint to see parameters, schemas and captured requests.')}</div></div>`;
+  const placeholder = () => `<div class="card"><div class="card-body">${OB.empty(OB.t('Select an endpoint to see parameters, schemas and captured requests.'))}</div></div>`;
 
   async function load() {
     const data = await OB.api('/api/endpoints');
@@ -170,23 +170,23 @@
       root = el;
       selectedId = null;
       el.innerHTML = `
-        <div class="ob-page-head"><div><h1>Endpoints</h1><div class="sub">Templated operations inferred from proxied traffic.</div></div>
-          <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-danger" id="ep-clear">Clear collected data</button></div></div>
+        <div class="ob-page-head"><div><h1>${OB.t('Endpoints')}</h1><div class="sub">${OB.t('Templated operations inferred from proxied traffic.')}</div></div>
+          <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-danger" id="ep-clear">${OB.t('Clear collected data')}</button></div></div>
         <div class="card mb-3"><div class="card-body py-2 d-flex gap-2 flex-wrap align-items-center">
-          <input class="form-control form-control-sm" style="max-width:280px" placeholder="Search method, host or path" id="ep-q">
+          <input class="form-control form-control-sm" style="max-width:280px" placeholder="${OB.t('Search method, host or path')}" id="ep-q">
           <select class="form-select form-select-sm" style="width:auto;max-width:220px" id="ep-host"></select>
           <select class="form-select form-select-sm" style="width:auto" id="ep-flag"></select>
-          <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="ep-ext"><label class="form-check-label small" for="ep-ext">External only</label></div>
+          <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="ep-ext"><label class="form-check-label small" for="ep-ext">${OB.t('External only')}</label></div>
           <div class="vr mx-1"></div>
           <select class="form-select form-select-sm" style="width:auto;max-width:200px" id="ep-saved"></select>
-          <button class="btn btn-sm btn-outline-secondary" id="ep-save">Save filter</button>
-          <button class="btn btn-sm btn-outline-secondary" id="ep-del" title="Delete selected saved filter">Delete</button>
+          <button class="btn btn-sm btn-outline-secondary" id="ep-save">${OB.t('Save filter')}</button>
+          <button class="btn btn-sm btn-outline-secondary" id="ep-del" title="${OB.t('Delete selected saved filter')}">${OB.t('Delete')}</button>
           <span class="ms-auto small text-body-secondary" id="ep-count"></span>
         </div></div>
         <div class="row g-3">
           <div class="col-xl-7"><div class="card"><div class="card-body p-0 scroll-y" style="max-height:calc(100vh - 210px)" id="ep-scroll">
             <table class="table table-sm table-hover table-clickable" style="table-layout:fixed"><thead><tr>
-              <th style="width:70px">Method</th><th style="width:20%">Host</th><th>Path</th><th style="width:110px">Auth</th><th style="width:52px">Hits</th><th style="width:28%">Flags</th>
+              <th style="width:70px">${OB.t('Method')}</th><th style="width:20%">${OB.t('Host')}</th><th>${OB.t('Path')}</th><th style="width:110px">${OB.t('Auth')}</th><th style="width:52px">${OB.t('Hits')}</th><th style="width:28%">${OB.t('Flags')}</th>
             </tr></thead><tbody id="ep-body"></tbody></table></div></div></div>
           <div class="col-xl-5"><div class="detail-panel" id="ep-detail">${placeholder()}</div></div>
         </div>`;
@@ -197,13 +197,13 @@
         if (tr) showDetail(tr.dataset.id, false);
       });
       OB.$(el, '#ep-save').addEventListener('click', () => {
-        const name = prompt('Name for this filter:');
+        const name = prompt(OB.t('Name for this filter:'));
         if (!name) return;
         const saved = OB.store.get('filters', []);
         saved.push({ name, ...filters() });
         OB.store.set('filters', saved);
         renderSelectors();
-        OB.toast('Filter saved', 'success');
+        OB.toast(OB.t('Filter saved'), 'success');
       });
       OB.$(el, '#ep-saved').addEventListener('change', (ev) => {
         const f = OB.store.get('filters', [])[Number(ev.target.value)];
@@ -211,15 +211,15 @@
       });
       OB.$(el, '#ep-del').addEventListener('click', () => {
         const i = OB.$(el, '#ep-saved').value;
-        if (i === '') return OB.toast('Pick a saved filter first', 'warning');
+        if (i === '') return OB.toast(OB.t('Pick a saved filter first'), 'warning');
         const saved = OB.store.get('filters', []);
         saved.splice(Number(i), 1);
         OB.store.set('filters', saved);
         renderSelectors();
       });
       OB.$(el, '#ep-clear').addEventListener('click', async () => {
-        if (!confirm('Delete all collected endpoints and call logs? This cannot be undone.')) return;
-        try { await OB.post('/api/collect/clear'); selectedId = null; OB.$(el, '#ep-detail').innerHTML = placeholder(); await load(); OB.toast('Collected data cleared', 'success'); } catch (e) { OB.fail(e); }
+        if (!confirm(OB.t('Delete all collected endpoints and call logs? This cannot be undone.'))) return;
+        try { await OB.post('/api/collect/clear'); selectedId = null; OB.$(el, '#ep-detail').innerHTML = placeholder(); await load(); OB.toast(OB.t('Collected data cleared'), 'success'); } catch (e) { OB.fail(e); }
       });
       try {
         await load();

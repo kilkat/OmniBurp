@@ -5,7 +5,7 @@
   const SEVS = ['critical', 'high', 'medium', 'low', 'info'];
   const SEV_COLOR = { critical: '#7048e8', high: '#e03131', medium: '#f08c00', low: '#1c7ed6', info: '#868e96' };
   let root = null, picker = null, poll = null, catalog = [], applies = {}, sessions = [];
-  let selected = new Set(), options = {}, openOpts = {};
+  let selected = new Set(), options = {}, openOpts = {}, allCollapsed = false;
   const jobUi = {};   // per job: { sig, severity, check, q, log }
 
   // ------------------------------------------------------------------ check list
@@ -47,7 +47,7 @@
     const groups = {};
     catalog.forEach((c) => { (groups[c.category] = groups[c.category] || []).push(c); });
     box.innerHTML = Object.entries(groups).map(([cat, list]) => `<div class="check-group">
-        <div class="check-group-title">${OB.esc(cat)}</div>
+        <div class="check-group-title">${OB.esc(OB.t(cat))}</div>
         ${list.map((c) => {
           const on = selected.has(c.id) && c.available;
           const n = applies[c.id];
@@ -58,7 +58,7 @@
               <span class="fw-semibold">${OB.esc(c.name)}</span>
               <span class="badge engine ${tool ? 'engine-tool' : 'engine-builtin'}">${OB.esc(c.engine)}</span>
               <span class="ms-auto small text-body-secondary text-nowrap">${nTargets && n !== undefined ? `${n}/${nTargets} applicable` : ''}</span>
-              ${(c.options || []).length || c.id === 'idor' ? `<button class="btn btn-sm btn-link p-0 text-decoration-none" data-opts="${c.id}">${openOpts[c.id] ? 'options ▴' : 'options ▾'}</button>` : ''}
+              ${(c.options || []).length || c.id === 'idor' ? `<button class="btn btn-sm btn-link p-0 text-decoration-none" data-opts="${c.id}">${openOpts[c.id] ? OB.t('options') + ' ▴' : OB.t('options') + ' ▾'}</button>` : ''}
             </div>
             <div class="desc">${OB.esc(c.description)}</div>
             ${c.available ? '' : `<div class="small text-warning mt-1">${OB.esc(c.unavailable)} · <a href="#/settings">Settings</a></div>`}
@@ -84,9 +84,9 @@
     const n = catalog.filter((c) => selected.has(c.id) && c.available).length;
     const t = picker ? picker.selected().length : 0;
     const btn = OB.$(root, '#sc-run');
-    btn.textContent = `▶ Run ${n} check${n === 1 ? '' : 's'} on ${t} endpoint${t === 1 ? '' : 's'}`;
+    btn.textContent = '▶ ' + OB.t('Run {n} check(s) on {t} endpoint(s)').replace('{n}', n).replace('{t}', t);
     btn.disabled = !n || !t;
-    OB.$(root, '#sc-count').textContent = `${n} selected`;
+    OB.$(root, '#sc-count').textContent = OB.t('{n} selected').replace('{n}', n);
   }
 
   let applyTimer = null;
@@ -113,11 +113,11 @@
       options: {},
     };
     body.checks.forEach((id) => { body.options[id] = options[id]; });
-    if (!body.endpointIds.length) return OB.toast('Select at least one target endpoint', 'warning');
-    if (!body.checks.length) return OB.toast('Tick at least one check', 'warning');
+    if (!body.endpointIds.length) return OB.toast(OB.t('Select at least one target endpoint'), 'warning');
+    if (!body.checks.length) return OB.toast(OB.t('Tick at least one check'), 'warning');
     try {
       await OB.post('/api/scan/jobs', body);
-      OB.toast('Scan started', 'info');
+      OB.toast(OB.t('Scan started'), 'info');
       refreshJobs();
     } catch (e) { OB.fail(e); }
   }
@@ -185,9 +185,9 @@
 
   function findingsTable(job) {
     const items = job.items || [];
-    if (!items.length) return OB.empty(job.status === 'running' || job.status === 'queued' ? 'Scanning… findings appear here as they are confirmed.' : 'No findings.');
+    if (!items.length) return OB.empty(job.status === 'running' || job.status === 'queued' ? OB.t('Scanning… findings appear here as they are confirmed.') : OB.t('No findings.'));
     return `<table class="table table-sm table-hover table-clickable" style="table-layout:fixed"><thead><tr>
-      <th style="width:78px">Severity</th><th>Finding</th><th style="width:30%">Endpoint</th><th style="width:17%">Where</th><th style="width:16%">Check</th></tr></thead><tbody>
+      <th style="width:78px">${OB.t('Severity')}</th><th>${OB.t('Finding')}</th><th style="width:30%">${OB.t('Endpoint')}</th><th style="width:17%">${OB.t('Where')}</th><th style="width:16%">${OB.t('Check')}</th></tr></thead><tbody>
       ${items.map((f) => `<tr data-f="${OB.esc(f.id)}">
         <td>${OB.sevBadge(f.severity)}</td>
         <td class="ellip" title="${OB.esc(f.title)}">${OB.esc(f.title)} <span class="conf">${OB.esc(f.confidence)}</span></td>
@@ -199,11 +199,12 @@
   function jobCard(job) {
     const ui = jobUi[job.id];
     const active = job.status === 'running' || job.status === 'queued';
-    const el = OB.el(`<div class="card job-card" data-job="${job.id}">
+    const el = OB.el(`<div class="card job-card ${ui.collapsed ? 'collapsed' : ''}" data-job="${job.id}">
       <div class="card-header d-flex align-items-center gap-2 flex-wrap">
+        <span class="job-caret">▾</span>
         <span class="fw-semibold">${OB.esc(job.label)}</span> ${OB.jobBadge(job.status)} ${sevPills(job.severities)}
-        <span class="ms-auto small text-body-secondary">${job.requests} req · ${OB.dur(job.startedAt, job.finishedAt)} · ${OB.ago(job.createdAt)}</span>
-        ${active ? '<button class="btn btn-sm btn-outline-danger" data-a="cancel">Cancel</button>' : ''}
+        <span class="ms-auto small text-body-secondary">${job.requests} ${OB.t('req')} · ${OB.dur(job.startedAt, job.finishedAt)} · ${OB.ago(job.createdAt)}</span>
+        ${active ? `<button class="btn btn-sm btn-outline-danger" data-a="cancel">${OB.t('Cancel')}</button>` : ''}
       </div>
       <div class="card-body p-2">
         ${job.error ? `<div class="alert alert-danger py-2 small mb-2">${OB.esc(job.error)}</div>` : ''}
@@ -211,16 +212,21 @@
         <div class="mb-2">${(job.checks || []).map((c) => `<span class="check-chip ${c.status}" title="${OB.esc(c.error || c.note || '')}">
           <span class="dot"></span>${OB.esc(c.name)} · ${c.status === 'running' ? `${c.done}/${c.targets}` : c.status}${c.findings ? ` · <b>${c.findings}</b>` : ''}</span>`).join('')}</div>
         <div class="d-flex gap-2 mb-2 align-items-center flex-wrap">
-          <select class="form-select form-select-sm" style="width:auto" data-a="sev"><option value="">All severities</option>${SEVS.map((s) => `<option ${ui.severity === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
-          <select class="form-select form-select-sm" style="width:auto" data-a="check"><option value="">All checks</option>${(job.checks || []).map((c) => `<option value="${c.id}" ${ui.check === c.id ? 'selected' : ''}>${OB.esc(c.name)}</option>`).join('')}</select>
-          <input class="form-control form-control-sm" style="max-width:200px" placeholder="Search findings" data-a="q" value="${OB.esc(ui.q || '')}">
-          <button class="btn btn-sm btn-outline-secondary ms-auto" data-a="log">${ui.log ? 'Hide' : 'Show'} log</button>
+          <select class="form-select form-select-sm" style="width:auto" data-a="sev"><option value="">${OB.t('All severities')}</option>${SEVS.map((s) => `<option value="${s}" ${ui.severity === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
+          <select class="form-select form-select-sm" style="width:auto" data-a="check"><option value="">${OB.t('All checks')}</option>${(job.checks || []).map((c) => `<option value="${c.id}" ${ui.check === c.id ? 'selected' : ''}>${OB.esc(c.name)}</option>`).join('')}</select>
+          <input class="form-control form-control-sm" style="max-width:200px" placeholder="${OB.t('Search findings')}" data-a="q" value="${OB.esc(ui.q || '')}">
+          <button class="btn btn-sm btn-outline-secondary ms-auto" data-a="log">${ui.log ? OB.t('Hide log') : OB.t('Show log')}</button>
         </div>
         <div data-a="logbox" ${ui.log ? '' : 'hidden'}>
-          ${(job.commands || []).length ? `<div class="form-label">Commands</div>${OB.raw(job.commands.join('\n'))}` : ''}
-          <div class="form-label mt-2">Log (tail)</div>${OB.raw((job.log || []).slice(-200).join('\n'))}</div>
+          ${(job.commands || []).length ? `<div class="form-label">${OB.t('Commands')}</div>${OB.raw(job.commands.join('\n'))}` : ''}
+          <div class="form-label mt-2">${OB.t('Log (tail)')}</div>${OB.raw((job.log || []).slice(-200).join('\n'))}</div>
         <div class="results-wrap mt-2" data-a="findings">${findingsTable(job)}</div>
       </div></div>`);
+    el.querySelector('.card-header').addEventListener('click', (ev) => {
+      if (ev.target.closest('button, input, a, select, label')) return;
+      ui.collapsed = !ui.collapsed;
+      el.classList.toggle('collapsed', ui.collapsed);
+    });
     el.addEventListener('click', async (ev) => {
       const tr = ev.target.closest('tr[data-f]');
       if (tr) return showFinding(job.id, tr.dataset.f);
@@ -231,7 +237,7 @@
       } else if (a.dataset.a === 'log') {
         ui.log = !ui.log;
         el.querySelector('[data-a="logbox"]').hidden = !ui.log;
-        a.textContent = (ui.log ? 'Hide' : 'Show') + ' log';
+        a.textContent = ui.log ? OB.t('Hide log') : OB.t('Show log');
       }
     });
     el.addEventListener('change', (ev) => {
@@ -281,7 +287,7 @@
     const box = OB.$(root, '#sc-jobs');
     const list = await OB.api('/api/scan/jobs');
     if (!root) return;
-    if (!list.length) { box.innerHTML = `<div class="card"><div class="card-body">${OB.empty('Select targets, tick checks and press <b>Run</b>. Findings from every check are merged here.')}</div></div>`; return; }
+    if (!list.length) { box.innerHTML = OB.empty(OB.t('Select targets, tick checks and press Run. Findings from every check are merged here.')); return; }
     if (box.querySelector('.empty')) box.innerHTML = '';
     const present = new Set(list.map((j) => j.id));
     OB.$$(box, '[data-job]').forEach((c) => { if (!present.has(c.dataset.job)) c.remove(); });
@@ -316,21 +322,30 @@
     title: 'Scanner',
     async mount(el, state) {
       root = el;
+      allCollapsed = false;
       el.innerHTML = `
-        <div class="ob-page-head"><div><h1>Scanner</h1><div class="sub">Tick the checks to run — built-in probes and external tools share one findings list. New checks appear here automatically.</div></div>
-          <button class="btn btn-sm btn-outline-secondary" id="sc-clear">Clear finished scans</button></div>
+        <div class="ob-page-head"><div><h1>${OB.t('Scanner')}</h1><div class="sub">${OB.t('Tick the checks to run — built-in probes and external tools share one findings list. New checks appear here automatically.')}</div></div></div>
         <div class="row g-3">
           <div class="col-xl-5">
-            <div class="card mb-3"><div class="card-header"><span class="step">1</span>Targets</div><div class="card-body" id="sc-picker"></div></div>
-            <div class="card mb-3"><div class="card-header d-flex align-items-center gap-2"><span><span class="step">2</span>Checks</span>
+            <div class="card mb-3"><div class="card-header"><span class="step">1</span>${OB.t('Targets')}</div><div class="card-body" id="sc-picker"></div></div>
+            <div class="card mb-3"><div class="card-header d-flex align-items-center gap-2"><span><span class="step">2</span>${OB.t('Checks')}</span>
               <span class="small text-body-secondary" id="sc-count"></span>
-              <div class="ms-auto btn-group btn-group-sm"><button class="btn btn-outline-secondary" data-preset="builtin">Built-in</button>
-                <button class="btn btn-outline-secondary" data-preset="all">All available</button><button class="btn btn-outline-secondary" data-preset="none">None</button></div></div>
-              <div class="card-body" id="sc-checks">${OB.empty('Loading checks…')}</div></div>
+              <div class="ms-auto btn-group btn-group-sm"><button class="btn btn-outline-secondary" data-preset="builtin">${OB.t('Built-in')}</button>
+                <button class="btn btn-outline-secondary" data-preset="all">${OB.t('All available')}</button><button class="btn btn-outline-secondary" data-preset="none">${OB.t('None')}</button></div></div>
+              <div class="card-body" id="sc-checks">${OB.empty(OB.t('Loading checks…'))}</div></div>
           </div>
-          <div class="col-xl-7" id="sc-jobs"></div>
+          <div class="col-xl-7">
+            <div class="card jobs-panel">
+              <div class="card-header"><h2>${OB.t('Jobs')}</h2>
+                <div class="ms-auto d-flex gap-2">
+                  <button class="btn btn-sm btn-outline-secondary" id="sc-collapse">${OB.t('Collapse all')}</button>
+                  <button class="btn btn-sm btn-outline-secondary" id="sc-clear">${OB.t('Clear finished scans')}</button>
+                </div></div>
+              <div class="jobs-panel-body" id="sc-jobs"></div>
+            </div>
+          </div>
         </div>
-        <button class="btn btn-accent fab" id="sc-run" disabled>▶ Run</button>`;
+        <button class="btn btn-accent fab" id="sc-run" disabled>▶ ${OB.t('Run')}</button>`;
       picker = OB.picker(OB.$(el, '#sc-picker'), {
         preselect: state.ids || [],
         badges: (e) => (e.flags || []).filter((f) => ['idor-candidate', 'jwt', 'serialized', 'encoded', 'external'].includes(f)).map(OB.flagBadge).join(''),
@@ -357,6 +372,14 @@
       OB.$$(el, '[data-preset]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.preset)));
       OB.$(el, '#sc-run').addEventListener('click', run);
       OB.$(el, '#sc-clear').addEventListener('click', async () => { try { await OB.post('/api/scan/jobs/clear'); refreshJobs(); } catch (e) { OB.fail(e); } });
+      OB.$(el, '#sc-collapse').addEventListener('click', () => {
+        allCollapsed = !allCollapsed;
+        OB.$$(root, '#sc-jobs .job-card').forEach((c) => {
+          (jobUi[c.dataset.job] = jobUi[c.dataset.job] || {}).collapsed = allCollapsed;
+          c.classList.toggle('collapsed', allCollapsed);
+        });
+        OB.$(root, '#sc-collapse').textContent = allCollapsed ? OB.t('Expand all') : OB.t('Collapse all');
+      });
       try {
         const [eps, cat] = await Promise.all([OB.api('/api/endpoints'), OB.api('/api/scan/checks')]);
         catalog = cat;

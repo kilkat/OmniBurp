@@ -16,17 +16,17 @@
     if (input === lastInput) return;
     lastInput = input;
     const box = $('#dc-magic');
-    if (!input.trim()) { box.innerHTML = OB.empty('Paste or select encoded text — the layers are peeled off automatically.'); $('#dc-chain-label').textContent = ''; return; }
+    if (!input.trim()) { box.innerHTML = OB.empty(OB.t('Paste or select encoded text — the layers are peeled off automatically.')); $('#dc-chain-label').textContent = ''; return; }
     let r;
     try { r = await OB.post('/api/decode/magic', { input }); } catch (e) { box.innerHTML = `<div class="alert alert-danger py-2">${OB.esc(e.message)}</div>`; return; }
     if (!root || input !== $('#dc-in').value) return;
     $('#dc-chain-label').textContent = r.chain || '';
     const hints = (r.hints || []).map((h) => `<span class="badge text-bg-info me-1">${OB.esc(h)}</span>`).join('');
-    box.innerHTML = (r.steps.length ? '' : `<div class="alert alert-secondary py-2 small">Nothing to decode — this does not look encoded.</div>`)
+    box.innerHTML = (r.steps.length ? '' : `<div class="alert alert-secondary py-2 small">${OB.t('Nothing to decode — this does not look encoded.')}</div>`)
       + (hints ? `<div class="mb-2">${hints}</div>` : '')
       + r.steps.map(stepHtml).join('')
-      + (r.steps.length ? `<div class="d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" id="dc-use">Use result as input</button>
-          <button class="btn btn-sm btn-outline-secondary" id="dc-tomanual">Open chain in manual mode</button></div>` : '');
+      + (r.steps.length ? `<div class="d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" id="dc-use">${OB.t('Use result as input')}</button>
+          <button class="btn btn-sm btn-outline-secondary" id="dc-tomanual">${OB.t('Open chain in manual mode')}</button></div>` : '');
     box.onclick = (ev) => {
       const c = ev.target.closest('[data-copy]');
       if (c) OB.copy(r.steps[Number(c.dataset.copy)].output, 'Output');
@@ -48,7 +48,7 @@
 
   function renderChain() {
     $('#dc-chain').innerHTML = chain.length ? chain.map((op, i) => `<span class="chip">${OB.esc(ops[op] || op)} <a href="#" class="text-danger text-decoration-none" data-rm="${i}">×</a></span>`).join(' ')
-      : '<span class="small text-body-secondary">Click operations below to build a chain.</span>';
+      : `<span class="small text-body-secondary">${OB.t('Click operations below to build a chain.')}</span>`;
   }
 
   async function transform() {
@@ -56,8 +56,8 @@
     if (!chain.length) { box.innerHTML = ''; return; }
     try {
       const r = await OB.post('/api/decode/transform', { input: $('#dc-in').value, ops: chain });
-      box.innerHTML = r.steps.map(stepHtml).join('') + `<div class="d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" data-m="use">Use result as input</button>
-        <button class="btn btn-sm btn-outline-secondary" data-m="copy">Copy result</button>${r.binary ? '<button class="btn btn-sm btn-outline-secondary" data-m="b64">Copy as Base64</button>' : ''}</div>`;
+      box.innerHTML = r.steps.map(stepHtml).join('') + `<div class="d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" data-m="use">${OB.t('Use result as input')}</button>
+        <button class="btn btn-sm btn-outline-secondary" data-m="copy">${OB.t('Copy result')}</button>${r.binary ? `<button class="btn btn-sm btn-outline-secondary" data-m="b64">${OB.t('Copy as Base64')}</button>` : ''}</div>`;
       box.onclick = (ev) => {
         const c = ev.target.closest('[data-copy]');
         if (c) OB.copy(r.steps[Number(c.dataset.copy)].output, 'Output');
@@ -76,15 +76,15 @@
       root = el;
       lastInput = null;
       el.innerHTML = `
-        <div class="ob-page-head"><div><h1>Decoder</h1><div class="sub">Smart decode detects and unwraps nested encodings. Select text in any request / response viewer and press <b>Decode selection</b> to land here.</div></div></div>
+        <div class="ob-page-head"><div><h1>${OB.t('Decoder')}</h1><div class="sub">${OB.t('Smart decode detects and unwraps nested encodings. Select text in any request / response viewer and press Decode selection to land here.')}</div></div></div>
         <div class="card mb-3"><div class="card-body">
           <textarea class="form-control mono" rows="5" id="dc-in" spellcheck="false" placeholder="e.g. JTdCJTIydXNlciUyMiUzQSUyMmFkbWluJTIyJTdE"></textarea>
         </div></div>
         <div class="row g-3">
-          <div class="col-xl-6"><div class="card"><div class="card-header d-flex">Smart decode <span class="ms-auto mono small text-body-secondary" id="dc-chain-label"></span></div>
+          <div class="col-xl-6"><div class="card"><div class="card-header d-flex">${OB.t('Smart decode')} <span class="ms-auto mono small text-body-secondary" id="dc-chain-label"></span></div>
             <div class="card-body" id="dc-magic"></div></div></div>
-          <div class="col-xl-6"><div class="card"><div class="card-header d-flex align-items-center">Manual chain
-              <button class="btn btn-sm btn-link ms-auto p-0" id="dc-clear">clear</button></div>
+          <div class="col-xl-6"><div class="card"><div class="card-header d-flex align-items-center">${OB.t('Manual chain')}
+              <button class="btn btn-sm btn-link ms-auto p-0" id="dc-clear">${OB.t('clear')}</button></div>
             <div class="card-body"><div class="mb-2" id="dc-chain"></div><div class="mb-3" id="dc-ops"></div><div id="dc-manual"></div></div></div></div>
         </div>`;
       let timer = null;

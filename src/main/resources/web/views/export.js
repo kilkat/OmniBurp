@@ -16,7 +16,7 @@
     const text = await r.text();
     const lines = text.split('\n');
     OB.$(root, '#ex-preview').textContent = lines.slice(0, 400).join('\n') + (lines.length > 400 ? `\n… (${lines.length - 400} more lines)` : '');
-    OB.$(root, '#ex-lines').textContent = `${lines.length} lines`;
+    OB.$(root, '#ex-lines').textContent = OB.t('{n} lines').replace('{n}', lines.length);
     root._last = text;
   }
 
@@ -42,24 +42,24 @@
     async mount(el) {
       root = el;
       el.innerHTML = `
-        <div class="ob-page-head"><div><h1>Export</h1><div class="sub">OpenAPI 3.0 generated from collected traffic — import into Swagger UI, Postman, Burp or other scanners.</div></div></div>
+        <div class="ob-page-head"><div><h1>${OB.t('Export')}</h1><div class="sub">${OB.t('OpenAPI 3.0 generated from collected traffic — import into Swagger UI, Postman, Burp or other scanners.')}</div></div></div>
         <div class="row g-3">
           <div class="col-xl-5">
-            <div class="card mb-3"><div class="card-header">Scope</div><div class="card-body">
-              <div class="form-check"><input class="form-check-input" type="radio" name="ex-scope" id="ex-s1" value="all" checked><label class="form-check-label" for="ex-s1">All collected endpoints</label></div>
-              <div class="form-check d-flex align-items-center gap-2"><input class="form-check-input" type="radio" name="ex-scope" id="ex-s2" value="host"><label class="form-check-label" for="ex-s2">Single host</label>
+            <div class="card mb-3"><div class="card-header">${OB.t('Scope')}</div><div class="card-body">
+              <div class="form-check"><input class="form-check-input" type="radio" name="ex-scope" id="ex-s1" value="all" checked><label class="form-check-label" for="ex-s1">${OB.t('All collected endpoints')}</label></div>
+              <div class="form-check d-flex align-items-center gap-2"><input class="form-check-input" type="radio" name="ex-scope" id="ex-s2" value="host"><label class="form-check-label" for="ex-s2">${OB.t('Single host')}</label>
                 <select class="form-select form-select-sm" style="max-width:260px" id="ex-host" disabled></select></div>
-              <div class="form-check"><input class="form-check-input" type="radio" name="ex-scope" id="ex-s3" value="pick"><label class="form-check-label" for="ex-s3">Selected endpoints</label></div>
+              <div class="form-check"><input class="form-check-input" type="radio" name="ex-scope" id="ex-s3" value="pick"><label class="form-check-label" for="ex-s3">${OB.t('Selected endpoints')}</label></div>
               <div id="ex-pick-wrap" class="mt-2" hidden></div>
-              <div class="form-label mt-3">Document title</div><input class="form-control" id="ex-title" placeholder="OmniBurp collected API">
+              <div class="form-label mt-3">${OB.t('Document title')}</div><input class="form-control" id="ex-title" placeholder="OmniBurp collected API">
             </div></div>
-            <div class="card"><div class="card-header">Download</div><div class="card-body d-flex gap-3 flex-wrap">
-              <a class="btn btn-accent" id="ex-yaml" href="#">Download YAML</a>
-              <a class="btn btn-outline-secondary" id="ex-json" href="#">Download JSON</a>
-              <button class="btn btn-outline-secondary" id="ex-copy">Copy YAML</button>
+            <div class="card"><div class="card-header">${OB.t('Download')}</div><div class="card-body d-flex gap-3 flex-wrap">
+              <a class="btn btn-accent" id="ex-yaml" href="#">${OB.t('Download YAML')}</a>
+              <a class="btn btn-outline-secondary" id="ex-json" href="#">${OB.t('Download JSON')}</a>
+              <button class="btn btn-outline-secondary" id="ex-copy">${OB.t('Copy YAML')}</button>
             </div></div>
           </div>
-          <div class="col-xl-7"><div class="card"><div class="card-header d-flex justify-content-between">Preview (YAML)<span class="small text-body-secondary" id="ex-lines"></span></div>
+          <div class="col-xl-7"><div class="card"><div class="card-header d-flex justify-content-between">${OB.t('Preview (YAML)')}<span class="small text-body-secondary" id="ex-lines"></span></div>
             <div class="card-body p-2"><pre class="raw tall" id="ex-preview"></pre></div></div></div>
         </div>`;
       picker = OB.picker(OB.$(el, '#ex-pick-wrap'), { onChange: () => preview(scope()).catch(OB.fail) });
@@ -70,7 +70,7 @@
       OB.$(el, '#ex-yaml').addEventListener('click', dl('yaml'));
       OB.$(el, '#ex-json').addEventListener('click', dl('json'));
       OB.$(el, '#ex-copy').addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(root._last || ''); OB.toast('YAML copied', 'success'); } catch (e) { OB.fail(e); }
+        try { await navigator.clipboard.writeText(root._last || ''); OB.toast(OB.t('YAML copied'), 'success'); } catch (e) { OB.fail(e); }
       });
       try {
         const eps = (await OB.api('/api/endpoints')).items;

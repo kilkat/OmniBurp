@@ -33,6 +33,30 @@
   OB.post = (path, body) => OB.api(path, { method: 'POST', body: body === undefined ? {} : body });
   OB.withToken = (path) => path + (path.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(token);
 
+  // ------------------------------------------------------------------ i18n
+  // Source-string keyed dictionary: OB.t('English') returns the current language's string,
+  // falling back to the English source when a translation is missing. Dictionary lives in i18n.js.
+  OB.DICT = OB.DICT || {};
+  OB.lang = 'en';
+  OB.t = function (s) {
+    const d = OB.DICT[OB.lang];
+    const v = d ? d[s] : undefined;
+    return v === undefined || v === null ? s : v;
+  };
+  function translateChrome() {
+    document.documentElement.lang = OB.lang;
+    document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = OB.t(el.getAttribute('data-i18n')); });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = OB.t(el.getAttribute('data-i18n-title')); });
+    const lb = document.getElementById('ob-lang');
+    if (lb) lb.textContent = OB.lang === 'ko' ? 'English' : '한국어';
+  }
+  OB.setLang = function (l) {
+    OB.lang = l;
+    OB.store.set('lang', l);
+    translateChrome();
+    route();
+  };
+
   // ------------------------------------------------------------------ helpers
   const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   OB.esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ESC[c]);
@@ -237,16 +261,15 @@
   async function pollStats() {
     try {
       const s = await OB.api('/api/stats');
-      document.getElementById('ob-live').innerHTML = `<span class="text-success">●</span> live · ${OB.fmt(s.endpoints)} endpoints`;
+      document.getElementById('ob-live').innerHTML = `<span class="text-success">●</span> ${OB.t('live')} · ${OB.fmt(s.endpoints)} ${OB.t('endpoints')}`;
       document.getElementById('ob-banner').innerHTML = '';
       if (lastVersion !== null && s.version !== lastVersion && current && current.onData) current.onData(s);
       lastVersion = s.version;
       OB.stats = s;
     } catch (e) {
-      document.getElementById('ob-live').innerHTML = '<span class="text-danger">●</span> offline';
+      document.getElementById('ob-live').innerHTML = `<span class="text-danger">●</span> ${OB.t('offline')}`;
       if (e.status === 401) {
-        document.getElementById('ob-banner').innerHTML = `<div class="alert alert-warning m-3">Missing or invalid access token.
-          Open the dashboard with the URL printed in Burp → Extensions → OmniBurp → Output (it ends with <code>?t=…</code>).</div>`;
+        document.getElementById('ob-banner').innerHTML = `<div class="alert alert-warning m-3">${OB.t('Missing or invalid access token. Open the dashboard with the URL printed in Burp → Extensions → OmniBurp → Output (it ends with ?t=…).')}</div>`;
       }
     }
   }
@@ -260,12 +283,16 @@
   OB.isDark = () => document.documentElement.getAttribute('data-bs-theme') === 'dark';
 
   OB.start = function () {
+    OB.lang = OB.store.get('lang', 'ko');
     applyTheme(OB.store.get('theme', 'dark'));
+    translateChrome();
     document.getElementById('ob-theme').addEventListener('click', () => {
       const t = OB.isDark() ? 'light' : 'dark';
       OB.store.set('theme', t);
       applyTheme(t);
     });
+    const lang = document.getElementById('ob-lang');
+    if (lang) lang.addEventListener('click', () => OB.setLang(OB.lang === 'ko' ? 'en' : 'ko'));
     window.addEventListener('hashchange', route);
     initSelectionDecode();
     route();

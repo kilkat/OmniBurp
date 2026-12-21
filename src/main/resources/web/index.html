@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OmniBurp</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23e8590c'/%3E%3Ccircle cx='8' cy='8' r='3' fill='white'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%231c7ed6'/%3E%3Ccircle cx='8' cy='8' r='3' fill='white'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/vendor/bootstrap.min.css">
   <link rel="stylesheet" href="/app.css">
 </head>
@@ -15,23 +15,24 @@
       <span class="ob-logo"></span><span>OmniBurp</span>
     </a>
     <nav class="nav flex-column ob-nav" id="ob-nav">
-      <a class="nav-link" data-view="overview" href="#/overview">Overview</a>
-      <a class="nav-link" data-view="endpoints" href="#/endpoints">Endpoints</a>
-      <div class="ob-nav-section">Attack</div>
-      <a class="nav-link" data-view="scanner" href="#/scanner">Scanner</a>
-      <a class="nav-link" data-view="fuzzer" href="#/fuzzer">Fuzzer</a>
-      <div class="ob-nav-section">Utilities</div>
-      <a class="nav-link" data-view="jwt" href="#/jwt">JWT</a>
-      <a class="nav-link" data-view="decoder" href="#/decoder">Decoder</a>
-      <div class="ob-nav-section">Analysis</div>
-      <a class="nav-link" data-view="flow" href="#/flow">Flow</a>
-      <a class="nav-link" data-view="export" href="#/export">Export</a>
-      <div class="ob-nav-section">System</div>
-      <a class="nav-link" data-view="settings" href="#/settings">Settings</a>
+      <a class="nav-link ob-nav-top" data-view="overview" href="#/overview" data-i18n="Overview">Overview</a>
+      <a class="nav-link ob-nav-top" data-view="endpoints" href="#/endpoints" data-i18n="Endpoints">Endpoints</a>
+      <div class="ob-nav-section" data-i18n="Attack">Attack</div>
+      <a class="nav-link" data-view="scanner" href="#/scanner" data-i18n="Scanner">Scanner</a>
+      <a class="nav-link" data-view="fuzzer" href="#/fuzzer" data-i18n="Fuzzer">Fuzzer</a>
+      <div class="ob-nav-section" data-i18n="Utilities">Utilities</div>
+      <a class="nav-link" data-view="jwt" href="#/jwt" data-i18n="JWT">JWT</a>
+      <a class="nav-link" data-view="decoder" href="#/decoder" data-i18n="Decoder">Decoder</a>
+      <div class="ob-nav-section" data-i18n="Analysis">Analysis</div>
+      <a class="nav-link" data-view="flow" href="#/flow" data-i18n="Flow">Flow</a>
+      <a class="nav-link" data-view="export" href="#/export" data-i18n="Export">Export</a>
+      <div class="ob-nav-section" data-i18n="System">System</div>
+      <a class="nav-link" data-view="settings" href="#/settings" data-i18n="Settings">Settings</a>
     </nav>
     <div class="ob-sidebar-foot">
-      <div class="small text-body-secondary mb-2" id="ob-live">connecting…</div>
-      <button class="btn btn-sm btn-outline-secondary w-100" id="ob-theme" type="button">Toggle theme</button>
+      <div class="small text-body-secondary" id="ob-live" data-i18n="connecting…">connecting…</div>
+      <button class="btn btn-sm btn-outline-secondary w-100" id="ob-lang" type="button">한국어</button>
+      <button class="btn btn-sm btn-outline-secondary w-100" id="ob-theme" type="button" data-i18n="Toggle theme">Toggle theme</button>
     </div>
   </aside>
   <main class="ob-main">
@@ -39,7 +40,7 @@
     <div id="ob-view" class="ob-view"></div>
   </main>
 </div>
-<button class="btn btn-sm btn-accent ob-decode-sel" id="ob-decode-sel" type="button" hidden>Decode selection</button>
+<button class="btn btn-sm btn-accent ob-decode-sel" id="ob-decode-sel" type="button" hidden data-i18n="Decode selection">Decode selection</button>
 <div class="toast-container position-fixed top-0 end-0 p-3" id="ob-toasts"></div>
 <div class="modal fade" id="ob-modal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-xl modal-dialog-scrollable">
@@ -54,6 +55,7 @@
 <script src="/vendor/chart.umd.min.js"></script>
 <script src="/vendor/cytoscape.min.js"></script>
 <script src="/app.js"></script>
+<script src="/i18n.js"></script>
 <script src="/views/overview.js"></script>
 <script src="/views/endpoints.js"></script>
 <script src="/views/fuzzer.js"></script>

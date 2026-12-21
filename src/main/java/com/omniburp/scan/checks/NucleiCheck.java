@@ -103,6 +103,12 @@ public class NucleiCheck implements ScanCheck {
 
         Path dir = Files.createTempDirectory("omniburp-nuclei-");
         try {
+            // nuclei needs its template store before it can match anything. With -duc (disable update
+            // check) it will not fetch templates itself, so a fresh install would otherwise just exit
+            // non-zero with nothing to run. Download them once, out-of-band (never through the Burp proxy).
+            ensureTemplates(ctx, bin, dir, templates);
+            if (ctx.cancelled()) return;
+
             Path list = dir.resolve("targets.txt");
             Files.write(list, urls, StandardCharsets.UTF_8);
             List<String> cmd = new ArrayList<>(List.of(bin.toString(), "-l", list.toString(), "-jsonl", "-silent", "-nc", "-duc"));
@@ -114,6 +120,7 @@ public class NucleiCheck implements ScanCheck {
             if (proxy != null) cmd.addAll(List.of("-proxy", proxy));
             cmd.addAll(List.of("-H", ApiRepository.TOOL_HEADER + ": nuclei"));
             int[] count = {0};
+            StringBuilder lastDiag = new StringBuilder();
             int exit = ToolRunner.run(ctx, cmd, dir, null, line -> {
                 String t = line.trim();
                 JsonNode n = t.startsWith("{") ? Json.tryTree(t) : null;
@@ -123,11 +130,59 @@ public class NucleiCheck implements ScanCheck {
                 } else if (!t.isEmpty()) {
                     ctx.log(t);
                 }
-            });
+            }, line -> { if (!line.isBlank()) { lastDiag.setLength(0); lastDiag.append(line.trim()); } });
             ctx.log("nuclei exited with " + exit + " · " + count[0] + " finding(s)");
-            if (exit != 0 && count[0] == 0 && !ctx.cancelled()) throw new IllegalStateException("nuclei exited with code " + exit + " — see the log");
+            if (exit != 0 && count[0] == 0 && !ctx.cancelled()) {
+                String diag = lastDiag.toString();
+                // Not every non-zero exit is an error: an empty template selection, or no hosts
+                // reachable, legitimately yields zero findings. Only surface a hard failure for
+                // genuine faults, and always include the tool's own last line so it is actionable.
+                if (isBenignExit(diag)) {
+                    ctx.log("nuclei finished with no findings (exit " + exit + "): " + (diag.isEmpty() ? "nothing matched" : diag));
+                } else {
+                    throw new IllegalStateException("nuclei exited with code " + exit
+                            + (diag.isEmpty() ? " — see the log" : " — " + diag));
+                }
+            }
         } finally {
             ToolRunner.deleteTree(dir);
+        }
+    }
+
+    /** True when a non-zero nuclei exit is an expected "nothing to do" outcome rather than a fault. */
+    private static boolean isBenignExit(String diag) {
+        String d = diag.toLowerCase(Locale.ROOT);
+        return d.contains("no templates")
+                || d.contains("no valid templates")
+                || d.contains("could not find any")
+                || d.contains("no results found")
+                || d.contains("executing 0")
+                || d.contains("no hosts")
+                || d.contains("no inputs");
+    }
+
+    /**
+     * Ensures nuclei has a template store. Runs {@code nuclei -update-templates} once (tracked by a
+     * sentinel under the OmniBurp home) so later scans stay fast. A custom template path skips this,
+     * as does an already-populated default store. Best effort: a failure here is logged, not fatal.
+     */
+    private void ensureTemplates(ScanContext ctx, Path bin, Path cwd, String templates) {
+        if (!templates.isEmpty()) return; // user pointed at their own templates
+        Path sentinel = Path.of(System.getProperty("user.home", "."), ".omniburp", ".nuclei-templates-ok");
+        if (Files.exists(sentinel)) return;
+        try {
+            ctx.log("nuclei: first run on this machine — fetching templates (nuclei -update-templates)…");
+            // No -proxy here: template downloads go straight to ProjectDiscovery, never through Burp.
+            int exit = ToolRunner.run(ctx, List.of(bin.toString(), "-update-templates", "-silent", "-nc"), cwd, null, line -> {});
+            if (exit == 0 && !ctx.cancelled()) {
+                Files.createDirectories(sentinel.getParent());
+                Files.writeString(sentinel, "ok", StandardCharsets.UTF_8);
+                ctx.log("nuclei: templates ready");
+            } else if (!ctx.cancelled()) {
+                ctx.log("nuclei: template fetch returned " + exit + " — continuing; an existing store may still be present");
+            }
+        } catch (Exception e) {
+            ctx.log("nuclei: template fetch failed (" + e.getMessage() + ") — continuing with whatever store exists");
         }
     }
 

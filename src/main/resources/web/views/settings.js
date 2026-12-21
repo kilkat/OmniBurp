@@ -5,7 +5,7 @@
   let root = null, poll = null;
 
   function badge(ok, text) {
-    return `<span class="badge text-bg-${ok ? 'success' : 'danger'}">${text || (ok ? 'installed' : 'not installed')}</span>`;
+    return `<span class="badge text-bg-${ok ? 'success' : 'danger'}">${text || (ok ? OB.t('installed') : OB.t('not installed'))}</span>`;
   }
 
   function fill(s) {
@@ -23,22 +23,22 @@
     OB.$(root, '#st-threads').value = s.threads;
     OB.$(root, '#st-rate').value = s.rate;
     OB.$(root, '#st-timeout').value = s.timeoutSec;
-    OB.$(root, '#st-proxyurl').textContent = s.proxyUrl || 'disabled — tools connect directly';
+    OB.$(root, '#st-proxyurl').textContent = s.proxyUrl || OB.t('disabled — tools connect directly');
   }
 
   async function tools() {
     const t = await OB.api('/api/settings/tools');
     const row = (id, name, e, hint) => `<tr><td class="fw-semibold">${name}</td><td>${badge(e.installed)}</td>
       <td class="mono small ellip" title="${OB.esc(e.path || '')}">${OB.esc(e.path || hint || '')}</td><td class="small ellip">${OB.esc(e.version || '')}</td>
-      <td class="text-end">${e.installed ? '' : `<button class="btn btn-sm btn-outline-secondary" data-install="${id}">Install</button>`}</td></tr>`;
-    OB.$(root, '#st-tools').innerHTML = `<table class="table table-sm" style="table-layout:fixed"><thead><tr><th style="width:90px">Tool</th><th style="width:110px">Status</th><th>Path</th><th style="width:28%">Version</th><th style="width:80px"></th></tr></thead><tbody>
+      <td class="text-end">${e.installed ? '' : `<button class="btn btn-sm btn-outline-secondary" data-install="${id}">${OB.t('Install')}</button>`}</td></tr>`;
+    OB.$(root, '#st-tools').innerHTML = `<table class="table table-sm" style="table-layout:fixed"><thead><tr><th style="width:90px">${OB.t('Tool')}</th><th style="width:110px">${OB.t('Status')}</th><th>${OB.t('Path')}</th><th style="width:28%">${OB.t('Version')}</th><th style="width:80px"></th></tr></thead><tbody>
       ${row('ffuf', 'ffuf', t.ffuf, 'go install github.com/ffuf/ffuf/v2@latest')}
       ${row('nuclei', 'nuclei', t.nuclei, 'go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest')}
       ${row('sstimap', 'SSTImap', t.sstimap, t.sstimap.hint || 'git clone into ~/.omniburp/tools/SSTImap')}
       ${row('sqlmap', 'sqlmap', t.sqlmap, t.sqlmap.hint || 'git clone into ~/.omniburp/tools/sqlmap')}
       ${row('ysoserial', 'ysoserial', t.ysoserial, t.ysoserial.hint || 'download release jar into ~/.omniburp/tools/ysoserial')}
       </tbody></table>
-      <div class="small text-body-secondary">Runtimes: go ${badge(!!t.runtimes.go, t.runtimes.go ? 'found' : 'missing')} · git ${badge(!!t.runtimes.git, t.runtimes.git ? 'found' : 'missing')} · python ${badge(!!t.runtimes.python, t.runtimes.python ? 'found' : 'missing')}
+      <div class="small text-body-secondary">${OB.t('Runtimes:')} go ${badge(!!t.runtimes.go, t.runtimes.go ? OB.t('found') : OB.t('missing'))} · git ${badge(!!t.runtimes.git, t.runtimes.git ? OB.t('found') : OB.t('missing'))} · python ${badge(!!t.runtimes.python, t.runtimes.python ? OB.t('found') : OB.t('missing'))}
       ${t.runtimes.python ? `<span class="mono">${OB.esc(t.runtimes.python)}</span>` : ''}</div>`;
   }
 
@@ -62,7 +62,7 @@
       ysoserialPath: OB.$(root, '#st-ysoserial').value.trim(), javaPath: OB.$(root, '#st-java').value.trim(), pythonPath: OB.$(root, '#st-python').value.trim(),
       threads: n('#st-threads'), rate: n('#st-rate'), timeoutSec: n('#st-timeout'),
     };
-    try { fill(await OB.post('/api/settings', body)); await tools(); OB.toast('Settings saved', 'success'); } catch (e) { OB.fail(e); }
+    try { fill(await OB.post('/api/settings', body)); await tools(); OB.toast(OB.t('Settings saved'), 'success'); } catch (e) { OB.fail(e); }
   }
 
   async function detect() {
@@ -70,9 +70,9 @@
     btn.disabled = true;
     try {
       const r = await OB.post('/api/settings/detect-proxy');
-      if (r.port) { fill(r.settings); OB.toast(`Burp proxy found on ${r.host}:${r.port} (${r.source})`, 'success'); }
-      else OB.toast('No Burp proxy listener found on common ports — enter it manually.', 'warning');
-      OB.$(root, '#st-detect-result').textContent = `configured: [${(r.configured || []).join(', ')}] · responding: [${(r.probedOk || []).join(', ')}]`;
+      if (r.port) { fill(r.settings); OB.toast(OB.t('Burp proxy found on {h}:{p} ({s})').replace('{h}', r.host).replace('{p}', r.port).replace('{s}', r.source), 'success'); }
+      else OB.toast(OB.t('No Burp proxy listener found on common ports — enter it manually.'), 'warning');
+      OB.$(root, '#st-detect-result').textContent = `${OB.t('configured:')} [${(r.configured || []).join(', ')}] · ${OB.t('responding:')} [${(r.probedOk || []).join(', ')}]`;
     } catch (e) { OB.fail(e); } finally { btn.disabled = false; }
   }
 
@@ -81,41 +81,41 @@
     async mount(el) {
       root = el;
       el.innerHTML = `
-        <div class="ob-page-head"><div><h1>Settings</h1><div class="sub">Global configuration shared by ffuf, Nuclei, SSTImap and IDOR replay.</div></div>
-          <button class="btn btn-accent" id="st-save">Save</button></div>
+        <div class="ob-page-head"><div><h1>${OB.t('Settings')}</h1><div class="sub">${OB.t('Global configuration shared by ffuf, Nuclei, SSTImap and IDOR replay.')}</div></div>
+          <button class="btn btn-accent" id="st-save">${OB.t('Save')}</button></div>
         <div class="row g-3">
           <div class="col-xl-6">
-            <div class="card mb-3"><div class="card-header">Burp proxy</div><div class="card-body">
+            <div class="card mb-3"><div class="card-header">${OB.t('Burp proxy')}</div><div class="card-body">
               <div class="row g-2">
-                <div class="col-7"><div class="form-label">Host</div><input class="form-control mono" id="st-host"></div>
-                <div class="col-5"><div class="form-label">Port</div><input type="number" class="form-control mono" id="st-port" min="1" max="65535"></div>
+                <div class="col-7"><div class="form-label">${OB.t('Host')}</div><input class="form-control mono" id="st-host"></div>
+                <div class="col-5"><div class="form-label">${OB.t('Port')}</div><input type="number" class="form-control mono" id="st-port" min="1" max="65535"></div>
               </div>
-              <div class="form-check form-switch mt-3"><input class="form-check-input" type="checkbox" id="st-enabled"><label class="form-check-label" for="st-enabled">Route all tool traffic through Burp</label></div>
-              <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="st-autodetect"><label class="form-check-label" for="st-autodetect">Auto-detect the Burp listener on startup</label></div>
-              <div class="d-flex gap-2 align-items-center mt-3"><button class="btn btn-sm btn-outline-secondary" id="st-detect">Auto-detect Burp port</button>
+              <div class="form-check form-switch mt-3"><input class="form-check-input" type="checkbox" id="st-enabled"><label class="form-check-label" for="st-enabled">${OB.t('Route all tool traffic through Burp')}</label></div>
+              <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="st-autodetect"><label class="form-check-label" for="st-autodetect">${OB.t('Auto-detect the Burp listener on startup')}</label></div>
+              <div class="d-flex gap-2 align-items-center mt-3"><button class="btn btn-sm btn-outline-secondary" id="st-detect">${OB.t('Auto-detect Burp port')}</button>
                 <span class="small text-body-secondary" id="st-detect-result"></span></div>
-              <div class="small mt-2">Effective proxy: <span class="mono" id="st-proxyurl"></span></div>
-              <div class="alert alert-secondary small mt-3 mb-0">If every fuzz response is 404 / 5xx, the port here usually differs from Burp's listener (Proxy → Proxy settings). Auto-detect fixes it.</div>
+              <div class="small mt-2">${OB.t('Effective proxy:')} <span class="mono" id="st-proxyurl"></span></div>
+              <div class="alert alert-secondary small mt-3 mb-0">${OB.t("If every fuzz response is 404 / 5xx, the port here usually differs from Burp's listener (Proxy → Proxy settings). Auto-detect fixes it.")}</div>
             </div></div>
-            <div class="card mb-3"><div class="card-header">Engine defaults</div><div class="card-body"><div class="row g-2">
-              <div class="col-4"><div class="form-label">Threads</div><input type="number" class="form-control" id="st-threads" min="1" max="500"></div>
-              <div class="col-4"><div class="form-label">Rate limit (req/s, 0 = off)</div><input type="number" class="form-control" id="st-rate" min="0"></div>
-              <div class="col-4"><div class="form-label">Timeout (s)</div><input type="number" class="form-control" id="st-timeout" min="1"></div>
+            <div class="card mb-3"><div class="card-header">${OB.t('Engine defaults')}</div><div class="card-body"><div class="row g-2">
+              <div class="col-4"><div class="form-label">${OB.t('Threads')}</div><input type="number" class="form-control" id="st-threads" min="1" max="500"></div>
+              <div class="col-4"><div class="form-label">${OB.t('Rate limit (req/s, 0 = off)')}</div><input type="number" class="form-control" id="st-rate" min="0"></div>
+              <div class="col-4"><div class="form-label">${OB.t('Timeout (s)')}</div><input type="number" class="form-control" id="st-timeout" min="1"></div>
             </div></div></div>
           </div>
           <div class="col-xl-6">
-            <div class="card mb-3"><div class="card-header">Tools</div><div class="card-body">
-              <div id="st-tools">${OB.empty('Checking…')}</div>
+            <div class="card mb-3"><div class="card-header">${OB.t('Tools')}</div><div class="card-body">
+              <div id="st-tools">${OB.empty(OB.t('Checking…'))}</div>
               <div id="st-installs"></div>
             </div></div>
-            <div class="card mb-3"><div class="card-header">Binary paths (optional — empty = auto-detect)</div><div class="card-body"><div class="row g-2">
+            <div class="card mb-3"><div class="card-header">${OB.t('Binary paths (optional — empty = auto-detect)')}</div><div class="card-body"><div class="row g-2">
               <div class="col-12"><div class="form-label">ffuf</div><input class="form-control mono" id="st-ffuf" placeholder="PATH, ~/go/bin"></div>
               <div class="col-12"><div class="form-label">nuclei</div><input class="form-control mono" id="st-nuclei" placeholder="PATH, ~/go/bin"></div>
-              <div class="col-12"><div class="form-label">sstimap.py (file or folder)</div><input class="form-control mono" id="st-sstimap" placeholder="~/.omniburp/tools/SSTImap/sstimap.py"></div>
-              <div class="col-12"><div class="form-label">sqlmap.py (file or folder)</div><input class="form-control mono" id="st-sqlmap" placeholder="~/.omniburp/tools/sqlmap/sqlmap.py"></div>
-              <div class="col-12"><div class="form-label">ysoserial-all.jar (file or folder)</div><input class="form-control mono" id="st-ysoserial" placeholder="~/.omniburp/tools/ysoserial/ysoserial-all.jar"></div>
-              <div class="col-12"><div class="form-label">Java launcher (for ysoserial; empty = this JVM / PATH)</div><input class="form-control mono" id="st-java" placeholder="java"></div>
-              <div class="col-12"><div class="form-label">Python interpreter</div><input class="form-control mono" id="st-python" placeholder="python3 / python on PATH (the Windows Store stub is skipped)"></div>
+              <div class="col-12"><div class="form-label">${OB.t('sstimap.py (file or folder)')}</div><input class="form-control mono" id="st-sstimap" placeholder="~/.omniburp/tools/SSTImap/sstimap.py"></div>
+              <div class="col-12"><div class="form-label">${OB.t('sqlmap.py (file or folder)')}</div><input class="form-control mono" id="st-sqlmap" placeholder="~/.omniburp/tools/sqlmap/sqlmap.py"></div>
+              <div class="col-12"><div class="form-label">${OB.t('ysoserial-all.jar (file or folder)')}</div><input class="form-control mono" id="st-ysoserial" placeholder="~/.omniburp/tools/ysoserial/ysoserial-all.jar"></div>
+              <div class="col-12"><div class="form-label">${OB.t('Java launcher (for ysoserial; empty = this JVM / PATH)')}</div><input class="form-control mono" id="st-java" placeholder="java"></div>
+              <div class="col-12"><div class="form-label">${OB.t('Python interpreter')}</div><input class="form-control mono" id="st-python" placeholder="python3 / python on PATH (the Windows Store stub is skipped)"></div>
             </div></div></div>
           </div>
         </div>`;
@@ -125,7 +125,7 @@
         const b = ev.target.closest('[data-install]');
         if (!b) return;
         b.disabled = true;
-        try { await OB.post('/api/settings/install/' + b.dataset.install); OB.toast('Install started', 'info'); installs(); } catch (e) { OB.fail(e); b.disabled = false; }
+        try { await OB.post('/api/settings/install/' + b.dataset.install); OB.toast(OB.t('Install started'), 'info'); installs(); } catch (e) { OB.fail(e); b.disabled = false; }
       });
       try { fill(await OB.api('/api/settings')); await tools(); } catch (e) { OB.fail(e); }
       poll = OB.poller(installs, 2500);
