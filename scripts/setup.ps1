@@ -47,7 +47,10 @@ function Resolve-PythonCmd {
     $rest = @()
     if ($cand.Count -gt 1) { $rest = $cand[1..($cand.Count - 1)] }
     try {
-      $out = (& $exe @rest '--version' 2>&1 | Out-String).Trim()
+      # Pass args by array enumeration; splatting a single-element array (@rest) unrolls to a
+      # scalar string and then splats it character-by-character (e.g. '-3' -> '-' '3').
+      $probeArgs = @($rest) + '--version'
+      $out = (& $exe $probeArgs 2>&1 | Out-String).Trim()
       if ($LASTEXITCODE -eq 0 -and $out -match 'Python\s+3') { return $cand }
     } catch { }
   }
@@ -107,7 +110,11 @@ if (-not $SkipTools) {
       # Isolated venv so SSTImap's dependencies never change your user Python.
       $venv = Join-Path $ssti '.venv'
       $vpy  = Join-Path $venv 'Scripts\python.exe'
-      if (-not (Test-Path $vpy)) { Info "creating SSTImap venv ($pyExe $pyArgs)"; & $pyExe @pyArgs -m venv $venv }
+      if (-not (Test-Path $vpy)) {
+        Info "creating SSTImap venv ($pyExe $pyArgs)"
+        # Array enumeration, not @pyArgs splat (a single-element array splats char-by-char).
+        & $pyExe (@($pyArgs) + @('-m', 'venv', $venv))
+      }
       if (Test-Path $vpy) {
         $reqs = Join-Path $ssti 'requirements.txt'
         if (Test-Path $reqs) { Info 'installing SSTImap requirements (isolated venv)'; & $vpy -m pip install --disable-pip-version-check -q -r $reqs }

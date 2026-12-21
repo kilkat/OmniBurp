@@ -56,14 +56,26 @@ Python 도구 의존성은 도구 폴더의 전용 가상환경에만 설치되�
 
 요구 사항: JDK 21. (Gradle 래퍼 포함)
 
+빌드 전용 스크립트가 가장 간단합니다(아래 Windows 루프백 회피 설정을 자동 적용):
+
 ```powershell
-.\gradlew.bat build
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1
+```
+
+```bash
+scripts/build.sh
+```
+
+또는 래퍼를 직접 호출해도 됩니다:
+
+```powershell
+.\gradlew.bat shadowJar
 ```
 
 산출물: `build/libs/omniburp-all.jar` (Jackson은 `com.omniburp.shaded.*`로 재배치되어 포함, Montoya API는 미포함)
 
 > **Windows 참고** — 일부 환경에서 JDK NIO가 `Unable to establish loopback connection`으로 실패합니다.
-> 이때는 유닉스 도메인 소켓 임시 경로를 지정하세요.
+> `scripts\build.ps1`은 이를 자동으로 처리합니다. 래퍼를 직접 쓸 때는 유닉스 도메인 소켓 임시 경로를 지정하세요.
 >
 > ```powershell
 > $env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=$HOME\.jtmp"
