@@ -37,6 +37,23 @@ function Ok($m)   { Write-Host "[ ok ] $m" -ForegroundColor Green }
 function Warn($m) { Write-Host "[warn] $m" -ForegroundColor Yellow }
 function Have($name) { $null -ne (Get-Command $name -ErrorAction SilentlyContinue) }
 
+# Returns a working Python invocation as a string array (e.g. @('py','-3') or @('python')),
+# or $null. Skips the Microsoft Store 'python.exe' alias stub, which is on PATH but cannot
+# actually run and breaks 'python -m venv' silently.
+function Resolve-PythonCmd {
+  foreach ($cand in @(@('py','-3'), @('python'), @('python3'))) {
+    $exe = $cand[0]
+    if (-not (Have $exe)) { continue }
+    $rest = @()
+    if ($cand.Count -gt 1) { $rest = $cand[1..($cand.Count - 1)] }
+    try {
+      $out = (& $exe @rest '--version' 2>&1 | Out-String).Trim()
+      if ($LASTEXITCODE -eq 0 -and $out -match 'Python\s+3') { return $cand }
+    } catch { }
+  }
+  return $null
+}
+
 function Install-WithWinget($id, $probe) {
   if (Have $probe) { Ok "$probe already present"; return $true }
   if (-not (Have winget)) { Warn "$probe missing and winget unavailable -- install $id manually"; return $false }
@@ -53,7 +70,7 @@ if (-not $SkipPrereqs) {
   Info 'Checking prerequisites (JDK 21, Go, Python 3, Git)'
   Install-WithWinget 'EclipseAdoptium.Temurin.21.JDK' 'java'  | Out-Null
   Install-WithWinget 'GoLang.Go'                       'go'    | Out-Null
-  Install-WithWinget 'Python.Python.3.12'              'python'| Out-Null
+  Install-WithWinget 'Python.Python.3.12'              'py'    | Out-Null
   Install-WithWinget 'Git.Git'                         'git'   | Out-Null
 } else { Info 'Skipping prerequisites' }
 
@@ -82,15 +99,23 @@ if (-not $SkipTools) {
 
     $ssti = Join-Path $Tools 'SSTImap'
     Clone-OrUpdate 'https://github.com/vladko312/SSTImap.git' $ssti
-    if (Have python) {
+    $py = Resolve-PythonCmd
+    if ($py) {
+      $pyExe = $py[0]
+      $pyArgs = @()
+      if ($py.Count -gt 1) { $pyArgs = $py[1..($py.Count - 1)] }
       # Isolated venv so SSTImap's dependencies never change your user Python.
       $venv = Join-Path $ssti '.venv'
-      if (-not (Test-Path (Join-Path $venv 'Scripts\python.exe'))) { Info 'creating SSTImap venv'; python -m venv $venv }
-      $vpy = Join-Path $venv 'Scripts\python.exe'
-      $reqs = Join-Path $ssti 'requirements.txt'
-      if (Test-Path $reqs) { Info 'installing SSTImap requirements (isolated venv)'; & $vpy -m pip install --disable-pip-version-check -q -r $reqs }
-      Ok 'SSTImap ready (isolated venv)'
-    } else { Warn 'Python missing -- SSTImap needs it; install Python and re-run' }
+      $vpy  = Join-Path $venv 'Scripts\python.exe'
+      if (-not (Test-Path $vpy)) { Info "creating SSTImap venv ($pyExe $pyArgs)"; & $pyExe @pyArgs -m venv $venv }
+      if (Test-Path $vpy) {
+        $reqs = Join-Path $ssti 'requirements.txt'
+        if (Test-Path $reqs) { Info 'installing SSTImap requirements (isolated venv)'; & $vpy -m pip install --disable-pip-version-check -q -r $reqs }
+        Ok 'SSTImap ready (isolated venv)'
+      } else {
+        Warn "SSTImap venv was not created ($pyExe could not build it) -- run '$pyExe $pyArgs -m venv `"$venv`"' by hand, then re-run"
+      }
+    } else { Warn 'No working Python 3 found (a Microsoft Store python alias does not count) -- install Python 3 (winget install Python.Python.3.12), open a new terminal, and re-run' }
   } else { Warn 'Git missing -- skipping sqlmap and SSTImap' }
 
   # ysoserial release jar

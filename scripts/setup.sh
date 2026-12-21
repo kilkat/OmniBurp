@@ -43,7 +43,7 @@ if [ "${SKIP_PREREQS:-0}" != "1" ]; then
   info 'Checking prerequisites (JDK 21, Go, Python 3, Git)'
   pkg_install java   openjdk-21-jdk  temurin@21     java-21-openjdk-devel || true
   pkg_install go     golang-go       go             golang                || true
-  pkg_install python3 python3        python@3.12    python3               || true
+  pkg_install python3 "python3 python3-venv" python@3.12 python3           || true
   pkg_install git    git             git            git                   || true
 else info 'Skipping prerequisites'; fi
 
@@ -76,10 +76,18 @@ if [ "${SKIP_TOOLS:-0}" != "1" ]; then
     clone_or_update 'https://github.com/vladko312/SSTImap.git' "$SSTI"
     if [ -n "$PY" ]; then
       # Isolated venv so SSTImap's dependencies never change your system/user Python.
-      [ -x "$SSTI/.venv/bin/python" ] || { info 'creating SSTImap venv'; "$PY" -m venv "$SSTI/.venv"; }
-      [ -f "$SSTI/requirements.txt" ] && { info 'installing SSTImap requirements (isolated venv)'; "$SSTI/.venv/bin/python" -m pip install --disable-pip-version-check -q -r "$SSTI/requirements.txt"; }
-      ok 'SSTImap ready (isolated venv)'
-    else warn 'Python missing -- SSTImap needs it'; fi
+      VPY="$SSTI/.venv/bin/python"
+      if [ ! -x "$VPY" ]; then
+        info 'creating SSTImap venv'
+        "$PY" -m venv "$SSTI/.venv" || warn "venv creation failed -- on Debian/Ubuntu run: sudo apt-get install python3-venv"
+      fi
+      if [ -x "$VPY" ]; then
+        [ -f "$SSTI/requirements.txt" ] && { info 'installing SSTImap requirements (isolated venv)'; "$VPY" -m pip install --disable-pip-version-check -q -r "$SSTI/requirements.txt"; }
+        ok 'SSTImap ready (isolated venv)'
+      else
+        warn "SSTImap venv was not created ($PY -m venv failed) -- install python3-venv and re-run"
+      fi
+    else warn 'Python 3 missing -- SSTImap needs it; install it and re-run'; fi
   else warn 'Git missing -- skipping sqlmap and SSTImap'; fi
 
   YSO_DIR="$TOOLS/ysoserial"; YSO_JAR="$YSO_DIR/ysoserial-all.jar"; mkdir -p "$YSO_DIR"
