@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.tools.Procs;
 import com.omniburp.tools.ToolLocator;
 import com.omniburp.util.Json;
+import com.omniburp.util.Text;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -122,10 +123,17 @@ public final class CodexProvider implements AiProvider {
     }
 
     @Override
-    public Boolean signedIn(Path bin) {
-        Procs.Run r = Procs.run(List.of(bin.toString(), "login", "status"), null, this::environment, 20);
-        String s = r.output().toLowerCase(java.util.Locale.ROOT);
-        return s.contains("not logged in") ? Boolean.FALSE : s.contains("logged in") ? Boolean.TRUE : null;
+    public Account account(Path bin) {
+        return account(Procs.run(List.of(bin.toString(), "login", "status"), null, this::environment, 20).output(), !Text.blank(System.getenv("CODEX_API_KEY")));
+    }
+
+    /** {@code key}: CODEX_API_KEY is set, which {@code codex exec} prefers to the saved sign-in and {@code login status} does not mention. */
+    static Account account(String status, boolean key) {
+        String s = status.toLowerCase(java.util.Locale.ROOT);
+        if (key) return new Account(true, "api", null);
+        if (s.contains("not logged in")) return new Account(false, null, null);
+        if (!s.contains("logged in")) return new Account(null, null, null);
+        return new Account(true, s.contains("api key") ? "api" : s.contains("chatgpt") ? "plan" : null, s.contains("chatgpt") ? "ChatGPT" : null);
     }
 
     @Override

@@ -90,7 +90,7 @@ class CodeUnitsTest {
     @Test
     void originalsReplaceTheirBundle() {
         ApiRepository repo = new ApiRepository();
-        CodeBase code = new CodeBase(repo);
+        CodeBase code = new CodeBase(repo, x -> { });
         try {
             code.observe(js("http://a.test/app.min.js", "function a(b){document.getElementById('x').innerHTML=b}a(location.hash);\n//# sourceMappingURL=app.min.js.map"));
             code.observe(js("http://a.test/app.min.js.map", Json.write(Json.obj().put("version", 3).set("sources", Json.arr().add("webpack:///src/view.js").add("webpack:///node_modules/react/index.js")))
@@ -131,14 +131,20 @@ class CodeUnitsTest {
         return i;
     }
 
+    private static AuditStore store(Path project) {
+        AuditStore s = new AuditStore(x -> { });
+        s.open(new com.omniburp.project.Folder(project));
+        return s;
+    }
+
     @Test
     void resultsSurviveARestart(@TempDir Path dir) throws Exception {
-        AuditStore s = new AuditStore(dir.resolve("audits"), x -> { });
+        AuditStore s = store(dir);
         AuditStore.Issue i = s.record("http://a.test", result("u1", "vulnerable"), List.of(issue("DOM XSS", "high"), issue("Open redirect", "low"))).get(0);
         s.record("http://a.test", result("u2", "clean"), List.of());
         s.record("https://b.test:8443", result("u1", "vulnerable"), List.of(issue("SQL injection", "critical")));
         s.update(i.id, x -> x.status = "verified");
-        AuditStore again = new AuditStore(dir.resolve("audits"), x -> { });
+        AuditStore again = store(dir);
         assertEquals("clean", again.result("http://a.test", "u2").verdict);
         assertNull(again.result("https://b.test:8443", "u2"));
         assertEquals(List.of("SQL injection", "DOM XSS", "Open redirect"), again.issues().stream().map(x -> x.title).toList());
@@ -147,16 +153,16 @@ class CodeUnitsTest {
         again.record("http://a.test", result("u1", "clean"), List.of());
         assertEquals(List.of("SQL injection", "DOM XSS"), again.issues().stream().map(x -> x.title).toList());
         again.clear("http://a.test");
-        assertNull(new AuditStore(dir.resolve("audits"), x -> { }).result("http://a.test", "u2"));
-        assertNotNull(new AuditStore(dir.resolve("audits"), x -> { }).result("https://b.test:8443", "u1"));
+        assertNull(store(dir).result("http://a.test", "u2"));
+        assertNotNull(store(dir).result("https://b.test:8443", "u1"));
         // a damaged file does not stop OmniBurp from loading
         Files.writeString(dir.resolve("audits").resolve("broken.json"), "{");
-        assertEquals(1, new AuditStore(dir.resolve("audits"), x -> { }).issues().size());
+        assertEquals(1, store(dir).issues().size());
     }
 
     @Test
     void sarifReportsBecomeLeads() throws Exception {
-        CodeBase code = new CodeBase(new ApiRepository());
+        CodeBase code = new CodeBase(new ApiRepository(), x -> { });
         AppSettings settings = new AppSettings(SettingsStore.memory());
         try {
             code.observe(js("http://a.test/js/view.js", "var h = location.hash;\nfunction show() {\n  document.body.innerHTML = h;\n}\nshow();\n"));
@@ -165,13 +171,15 @@ class CodeUnitsTest {
             // shaped like CodeQL's output: severity as a score, CWE as a tag, and the path the data takes
             String sarif = """
                     {"version":"2.1.0","runs":[{"tool":{"driver":{"name":"CodeQL","rules":[{"id":"js/xss","shortDescription":{"text":"Client-side cross-site scripting"},"properties":{"security-severity":"7.8","tags":["security","external/cwe/cwe-079"]}}]}},
-                    "results":[{"ruleId":"js/xss","message":{"text":"Cross-site scripting vulnerability due to [user-provided value](1)."},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"js/view.js"},"region":{"startLine":3,"startColumn":29}}}],
+                    "results":[{"ruleId":"js/xss","message":{"text":"Cross-site scripting vulnerability due to [user-provided value](1)."},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"js/view.js"},"region":{"startLine":3,"startColumn":29,"endColumn":30}}}],
                     "codeFlows":[{"threadFlows":[{"locations":[{"location":{"physicalLocation":{"artifactLocation":{"uri":"js/view.js"},"region":{"startLine":1}}}},{"location":{"physicalLocation":{"artifactLocation":{"uri":"js/view.js"},"region":{"startLine":3}}}}]}]}]},
                     {"ruleId":"js/xss","message":{"text":"elsewhere"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"other.js"},"region":{"startLine":1}}}]}]}]}""";
             assertEquals(1, sast.importSarif(sarif));
             CodeHit h = code.hits(f -> true, "sast", null).get(0);
             assertEquals("high", h.severity());
             assertEquals(3, h.line());
+            assertEquals(List.of(29, 3, 30), List.of(h.column(), h.endLine(), h.endColumn()));
+            assertEquals("h", h.match(), "exactly what the engine pointed at");
             assertTrue(h.value().contains("CWE-79") && h.value().contains("view.js:1 → view.js:3"), h.value());
             assertEquals(1, sast.importSarif(sarif), "importing again replaces");
             assertEquals(1, code.hits(f -> true, "sast", null).size());

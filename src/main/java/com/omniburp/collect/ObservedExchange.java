@@ -21,6 +21,8 @@ public class ObservedExchange {
     public long timestamp = System.currentTimeMillis();
     /** Burp scope verdict, or null when unknown (DevServer / tests). */
     public Boolean inScope;
+    /** Read from the proxy history rather than live; not counted again when it is already on record. */
+    public boolean imported;
     /** Response to a request that was already recorded while it was still pending (long-poll, stream). */
     public boolean lateResponse;
 

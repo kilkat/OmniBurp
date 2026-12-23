@@ -3,6 +3,7 @@ package com.omniburp.scan;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.omniburp.project.ResultStore;
 import com.omniburp.tools.Procs;
 import com.omniburp.util.Json;
 
@@ -59,6 +60,9 @@ public class ScanJob {
         public int requests;
         public long startedAt;
         public long finishedAt;
+        /** The endpoints the check was run against, for reports. */
+        @JsonIgnore
+        public transient volatile List<String> endpointIds = List.of();
     }
 
     public boolean finished() {
@@ -134,6 +138,50 @@ public class ScanJob {
         o.set("commands", Json.valueToTree(commands));
         return o;
     }
+
+    // ------------------------------------------------------------------ saving
+
+    /** How scans are saved with their project. */
+    static final ResultStore.Kind<ScanJob> KIND = new ResultStore.Kind<>() {
+        @Override
+        public String id(ScanJob j) {
+            return j.id;
+        }
+
+        @Override
+        public ObjectNode summary(ScanJob j) {
+            return j.summary();
+        }
+
+        @Override
+        public ObjectNode save(ScanJob j) {
+            synchronized (j) {
+                ObjectNode o = (ObjectNode) Json.valueToTree(j);
+                for (int i = 0; i < j.checks.size(); i++) ((ObjectNode) o.path("checks").get(i)).set("endpointIds", Json.valueToTree(j.checks.get(i).endpointIds));
+                return o;
+            }
+        }
+
+        @Override
+        public ScanJob load(ObjectNode o) {
+            ScanJob j = Json.convert(o, ScanJob.class);
+            for (int i = 0; i < j.checks.size(); i++) {
+                List<String> ids = new ArrayList<>();
+                o.path("checks").path(i).path("endpointIds").forEach(n -> ids.add(n.asText()));
+                j.checks.get(i).endpointIds = List.copyOf(ids);
+            }
+            return j;
+        }
+
+        @Override
+        public void interrupted(ScanJob j) {
+            if (j.finished()) return;
+            j.warn(ResultStore.INTERRUPTED);
+            for (CheckRun r : j.checks) if (r.status.equals("running") || r.status.equals("queued")) r.status = "cancelled";
+            j.finishedAt = Math.max(j.startedAt, j.finishedAt);
+            j.status = "cancelled";
+        }
+    };
 
     public synchronized Finding finding(String fid) {
         for (Finding f : findings) if (f.id.equals(fid)) return f;

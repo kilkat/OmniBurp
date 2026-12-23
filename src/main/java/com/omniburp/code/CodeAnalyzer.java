@@ -138,7 +138,7 @@ public final class CodeAnalyzer {
         void add(String type, String title, String severity, int from, int to, String value, String method, List<String> params) {
             if (hits.size() >= MAX_HITS || !seen.add(type + "\n" + title + "\n" + method + "\n" + value)) return;
             if (!type.equals("route") && perTitle.merge(title, 1, Integer::sum) > MAX_PER_KIND) return;
-            hits.add(new CodeHit(type, title, severity, f.id, f.name, f.line(from), f.column(from), Secrets.mask(Text.truncate(f.around(from, to, 60, 140), 420)), value, method, params == null ? List.of() : params));
+            hits.add(new CodeHit(type, title, severity, f.id, f.name, f.line(from), f.column(from), f.line(to), f.column(to), Secrets.mask(Text.truncate(f.around(from, to, 60, 140), 420)), f.match(from, to), value, method, params == null ? List.of() : params));
         }
     }
 

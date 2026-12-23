@@ -14,6 +14,7 @@
     <a class="ob-brand" href="#/overview" title="Overview">
       <span class="ob-logo"></span><span>OmniBurp</span>
     </a>
+    <a class="ob-project" data-view="projects" href="#/projects"><small data-i18n="Project">Project</small><b class="ellipsis" id="ob-project">…</b></a>
     <nav class="nav flex-column ob-nav" id="ob-nav">
       <a class="nav-link ob-nav-top" data-view="overview" href="#/overview" data-i18n="Overview">Overview</a>
       <a class="nav-link ob-nav-top" data-view="endpoints" href="#/endpoints" data-i18n="Endpoints">Endpoints</a>
@@ -27,6 +28,7 @@
       <a class="nav-link" data-view="decoder" href="#/decoder" data-i18n="Decoder">Decoder</a>
       <div class="ob-nav-section" data-i18n="Analysis">Analysis</div>
       <a class="nav-link" data-view="flow" href="#/flow" data-i18n="Flow">Flow</a>
+      <a class="nav-link" data-view="report" href="#/report" data-i18n="Security report">Security report</a>
       <a class="nav-link" data-view="export" href="#/export" data-i18n="Export">Export</a>
       <div class="ob-nav-section" data-i18n="System">System</div>
       <a class="nav-link" data-view="settings" href="#/settings" data-i18n="Settings">Settings</a>
@@ -58,7 +60,9 @@
 <script src="/vendor/cytoscape.min.js"></script>
 <script src="/app.js"></script>
 <script src="/i18n.js"></script>
+<script src="/i18n-scan.js"></script>
 <script src="/views/overview.js"></script>
+<script src="/views/projects.js"></script>
 <script src="/views/endpoints.js"></script>
 <script src="/views/fuzzer.js"></script>
 <script src="/views/scanner.js"></script>
@@ -67,6 +71,7 @@
 <script src="/views/jwt.js"></script>
 <script src="/views/decoder.js"></script>
 <script src="/views/flow.js"></script>
+<script src="/views/report.js"></script>
 <script src="/views/export.js"></script>
 <script src="/views/settings.js"></script>
 <script src="/boot.js"></script>

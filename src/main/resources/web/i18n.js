@@ -290,6 +290,67 @@
     'Open endpoint': '엔드포인트 열기',
     'Focus graph here': '여기로 그래프 집중',
 
+    // projects
+    'Project': '프로젝트', 'Projects': '프로젝트', 'Default project': '기본 프로젝트', 'New project': '새 프로젝트', 'Edit project': '프로젝트 편집', 'Edit': '편집', 'Create': '만들기',
+    'Every assessment has its own folder. Collected traffic, code and results stay there until you delete them, also when Burp is closed.':
+      '점검마다 폴더가 따로 있습니다. 수집한 트래픽, 코드, 점검 결과는 직접 지울 때까지 남으며 Burp를 닫아도 유지됩니다.',
+    'The folder holds requests and responses as they were captured, including login cookies. Protect it like a Burp project file and delete the project when it is no longer needed.':
+      '폴더에는 로그인 쿠키를 포함한 요청과 응답 원문이 들어 있습니다. Burp 프로젝트 파일처럼 관리하고, 필요 없어지면 프로젝트를 삭제하세요.',
+    'Nothing is saved in this session: everything is lost when it ends.': '지금은 저장할 폴더가 없어 결과가 저장되지 않습니다. 종료하면 모두 사라집니다.',
+    'In use': '사용 중', 'Project in use: {name}': '사용 중인 프로젝트: {name}', 'Nothing collected yet': '아직 수집한 내용 없음', 'Scans': '스캔', 'AI': 'AI', 'Vulnerabilities in code': '코드 취약점',
+    'Collected traffic': '수집한 트래픽', 'Captured code': '수집한 코드', 'AI code audits': 'AI 코드 오딧 결과', 'Scanner results': '스캐너 결과', 'Fuzzing results': '퍼저 결과', 'AI tests, audits and recommendations': 'AI 테스트·오딧·추천',
+    'Accounts for access control tests': '권한 점검용 계정', '{n} items': '{n}개', 'empty': '비어 있음', '{n} to review': '확인할 응답 {n}개', '{n} recommendations': '추천 {n}개', '{n} in code': '코드 취약점 {n}건',
+    'Switch to this project': '이 프로젝트로 전환', 'Open folder': '폴더 열기', 'Copy path': '경로 복사', '{size} in total. ': '전체 {size}. ',
+    'Click a result to open it.': '결과를 누르면 바로 열립니다.', 'Switch to this project to open its results.': '이 프로젝트로 전환하면 결과를 열 수 있습니다.',
+    'For example the customer and the year': '예: 고객사 이름과 연도', 'Period, scope, contact …': '점검 기간, 범위, 담당자 등', 'The folder is renamed with the project.': '프로젝트 이름을 바꾸면 폴더 이름도 함께 바뀝니다.',
+    'The new project starts empty and becomes the one in use: traffic and results go there from now on. The other projects stay as they are.': '새 프로젝트는 빈 상태로 시작하고 바로 사용 중으로 바뀝니다. 이후의 트래픽과 결과는 여기에 저장되고, 다른 프로젝트는 그대로 남습니다.',
+    'Delete the project “{name}”? Its folder with all collected traffic and all results is deleted. This cannot be undone.': '프로젝트 “{name}”을(를) 삭제할까요? 수집한 트래픽과 모든 결과가 폴더째 삭제되며 되돌릴 수 없습니다.',
+    'Project deleted': '프로젝트를 삭제했습니다', 'Show older results': '이전 결과 더 보기', 'This result was deleted.': '삭제된 결과입니다.',
+    'Delete this result? This cannot be undone.': '이 결과를 삭제할까요? 되돌릴 수 없습니다.', 'Delete all finished results of this list from the project? This cannot be undone.': '이 목록에서 끝난 결과를 프로젝트에서 모두 삭제할까요? 되돌릴 수 없습니다.',
+    '{n} result(s) deleted': '결과 {n}개를 삭제했습니다',
+    'This project is open in another Burp window': '다른 Burp 창에서 열려 있는 프로젝트입니다', 'Unknown project': '없는 프로젝트입니다', 'Another project is open': '다른 프로젝트가 열려 있습니다', 'This project is not saved': '저장되지 않는 프로젝트입니다', 'A project with this name exists already': '같은 이름의 프로젝트가 이미 있습니다',
+    'Give the project a name of up to 80 characters': '프로젝트 이름을 80자 이내로 입력하세요', 'Projects need a folder on this computer; nothing is saved at the moment': '저장할 폴더가 없어 프로젝트를 만들 수 없습니다',
+    'Tests are still running. Wait for them or stop them first.': '실행 중인 점검이 있습니다. 끝날 때까지 기다리거나 먼저 중지하세요.',
+    'Burp was closed before this finished. What was found until then is kept.': '끝나기 전에 Burp가 종료되었습니다. 그때까지 찾은 결과는 남아 있습니다.',
+
+    // assessment report
+    'Security report': '점검 보고서', 'Security assessment report': '취약점 점검 보고서',
+    'Combines the results of the scanner, the AI and the code audits into one document.': '스캐너, AI 테스트, 코드 오딧 결과를 문서 하나로 묶습니다.',
+    'Print / PDF': 'PDF 저장 / 인쇄', 'Preview': '미리보기', 'Document': '문서 정보', 'Title': '제목', 'Target': '점검 대상', 'Tested by': '점검자', 'Name or company': '이름 또는 회사명', 'From': '시작일', 'To': '종료일',
+    'Overall assessment': '총평', 'Left empty, the text in grey is used.': '비워 두면 회색으로 보이는 문장이 들어갑니다.',
+    'Targets and content': '대상과 포함할 내용', 'Lowest severity': '최소 심각도', 'saved audit': '이전에 저장된 오딧', 'Local source': '로컬 소스', 'Other': '기타',
+    'Vulnerabilities that were only read in the code': '코드에서만 확인한 취약점', 'Requests and responses': '요청과 응답', 'Code with the detected line': '탐지된 줄이 표시된 코드', 'List of tested endpoints': '점검한 엔드포인트 목록',
+    '{a} of {b} in the report': '{b}건 중 {a}건 포함', 'No result matches the settings.': '설정에 맞는 결과가 없습니다.', '{n} result(s) are left out by the settings above.': '위 설정 때문에 {n}건이 빠져 있습니다.',
+    'Untick false positives and adjust the severity to the real impact. Click a finding to check it.': '오탐은 체크를 해제하고, 심각도는 실제 영향에 맞게 조정하세요. 항목을 누르면 상세 내용이 열립니다.',
+    'Tests are still running. Refresh when they are done to include all results.': '아직 실행 중인 점검이 있습니다. 끝난 뒤 새로고침하면 결과가 모두 들어갑니다.',
+    'Your entries here are kept in the project. Personal data in responses is not recognised, so check the report before you hand it over.':
+      '여기에 입력한 내용은 프로젝트에 저장됩니다. 응답에 든 개인정보는 자동으로 가려지지 않으니 전달하기 전에 확인하세요.',
+    'The report is too large. Leave out requests and responses, or raise the lowest severity.': '보고서가 너무 큽니다. 요청과 응답을 빼거나 최소 심각도를 올리세요.',
+    'Critical': '치명적', 'High': '높음', 'Medium': '중간', 'Low': '낮음', 'Info': '정보',
+    'Full compromise of the server, of all accounts or of large amounts of data, without further conditions.': '별도 조건 없이 서버, 전체 계정 또는 대량의 데이터가 장악될 수 있습니다.',
+    'Access to data or functions of others, or execution in the server or its database.': '다른 사용자의 데이터나 기능에 접근하거나, 서버 또는 데이터베이스에서 명령이 실행될 수 있습니다.',
+    'Real damage, but only under conditions such as a victim’s interaction or a certain configuration.': '실제 피해가 가능하지만 피해자의 행동이나 특정 설정 같은 조건이 필요합니다.',
+    'Little damage by itself; helps other attacks.': '단독으로는 피해가 작지만 다른 공격에 이용될 수 있습니다.', 'No direct risk. For reference.': '직접적인 위험은 없는 참고 사항입니다.',
+    'Confirmed with a request': '요청과 응답으로 확인', 'Read in the code, not proven with a request': '코드에서 확인, 실제 요청으로는 입증되지 않음', 'By request': '요청으로 확인', 'Messages sent first on the same connection': '같은 연결에서 먼저 보낸 메시지', 'Code only': '코드에서만 확인',
+    'No vulnerability to report was found in the tested scope. This does not prove that there is none.': '점검 범위에서 보고할 취약점이 발견되지 않았습니다. 다만 취약점이 없음을 보장하지는 않습니다.',
+    '{n} vulnerabilities were found: {list}.': '취약점 {n}건을 확인했습니다. 심각도별로는 {list}건입니다.', '{n} of them were read in the code and still have to be confirmed against the running application.': '이 가운데 {n}건은 코드에서 확인한 것으로, 실제 서비스에서 동작하는지 추가 확인이 필요합니다.',
+    'Fix these first: {list}.': '우선 조치 대상: {list}.', 'Place': '위치', '{n} places, listed below': '{n}곳 (아래 목록 참고)', 'Parameter': '파라미터', 'Weakness': '취약점 유형', 'Confirmation': '확인 방법', 'Found by': '탐지 도구',
+    'AI code audit': 'AI 코드 오딧', 'Description': '설명', 'Affected places': '영향받는 위치', 'Reproduction and evidence': '재현 방법과 근거', 'Evidence is shown for {a} of {b} places.': '{b}곳 중 {a}곳의 근거만 실었습니다.',
+    '{n} found': '{n}건 발견', 'Nothing found': '발견 없음', 'some runs did not finish': '일부 실행이 완료되지 않음', 'Failed': '실패', 'Not tested': '미수행', 'Item checked': '점검 항목', '{n} endpoints': '엔드포인트 {n}개', 'Fuzzing': '퍼징',
+    '{n} requests sent, results reviewed separately': '요청 {n}건 전송, 결과는 별도 검토', '{n} runs': '{n}회 실행', '{n} code units': '코드 단위 {n}개', 'Tested': '점검 대상',
+    'The numbers count places, so one vulnerability at three endpoints counts three times.': '건수는 위치 기준입니다. 같은 취약점이 엔드포인트 3개에 있으면 3건으로 셉니다.',
+    'Results below the severity “{s}” are counted here but not described in this report.': '심각도가 “{s}”보다 낮은 결과는 여기 건수에만 포함되고 본문에는 싣지 않았습니다.',
+    'Period': '점검 기간', 'Date of the report': '작성일', 'This document describes how to reproduce vulnerabilities. Share it only with those who need it.': '이 문서에는 취약점을 재현하는 방법이 들어 있습니다. 필요한 사람에게만 공유하세요.',
+    'No.': '번호', 'and {n} more': '외 {n}곳', '{a} and {n} more': '{a} 외 {n}곳', 'Places with findings': '발견 위치 수', 'No vulnerability to report.': '보고할 취약점이 없습니다.',
+    'The endpoints were collected from the traffic of the application while it was used. Functions that were not used during the assessment are not part of it.': '엔드포인트는 서비스를 사용하는 동안 발생한 통신에서 수집했습니다. 점검 중에 사용하지 않은 기능은 범위에 포함되지 않습니다.',
+    'Checks carried out': '점검 항목별 결과', 'Appendix': '부록', 'Severity levels': '심각도 기준', 'Meaning': '의미', 'Notes': '참고', 'Tested endpoints': '점검한 엔드포인트',
+    'Credentials in requests, responses and code are replaced by placeholders such as <secret-1>. The same placeholder always stands for the same value.': '요청, 응답, 코드에 있던 인증 정보는 <secret-1> 같은 표시로 바꿨습니다. 같은 표시는 항상 같은 값을 뜻합니다.',
+
+    // what an AI run costs
+    'Uses an API key: every run is billed by usage.': 'API 키로 연결되어 있어 실행할 때마다 사용량만큼 과금됩니다.',
+    'Signed in with a subscription ({p}): runs use up its allowance and are not billed as API usage.': '{p} 구독으로 로그인되어 있습니다. 구독 사용 한도에서 차감되며 API 요금은 청구되지 않습니다.',
+    '{c} at API rates': 'API 환산 {c}', 'What the same usage would cost through the API. With a subscription it is not billed.': '같은 사용량을 API로 썼을 때의 금액입니다. 구독으로 실행하면 청구되지 않습니다.',
+
     // export
     'OpenAPI 3.0 generated from collected traffic — import into Swagger UI, Postman, Burp or other scanners.':
       '수집된 트래픽에서 생성된 OpenAPI 3.0 — Swagger UI, Postman, Burp 등 스캐너로 가져오세요.',

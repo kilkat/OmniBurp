@@ -6,6 +6,8 @@
   const SEV_COLOR = { critical: '#7048e8', high: '#e03131', medium: '#f08c00', low: '#1c7ed6', info: '#868e96' };
   let root = null, picker = null, poll = null, catalog = [], applies = {}, sessions = [];
   let selected = new Set(), options = {}, openOpts = {}, allCollapsed = false;
+  let history = null;
+  const opened = Date.now();   // results of earlier sessions start collapsed
   const jobUi = {};   // per job: { sig, severity, check, q, log }
 
   // ------------------------------------------------------------------ check list
@@ -19,25 +21,25 @@
   function optionInput(c, s) {
     const v = options[c.id][s.key];
     const id = `opt-${c.id}-${s.key}`;
-    const help = s.help ? `<div class="form-text small mt-0">${OB.esc(s.help)}</div>` : '';
+    const help = s.help ? `<div class="form-text small mt-0">${OB.esc(OB.tx(s.help))}</div>` : '';
     const attr = `data-check="${c.id}" data-key="${s.key}" data-type="${s.type}"`;
     switch (s.type) {
       case 'bool':
         return `<div class="col-12"><div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="${id}" ${attr} ${v ? 'checked' : ''}>
-          <label class="form-check-label small" for="${id}">${OB.esc(s.label)}</label></div>${help}</div>`;
+          <label class="form-check-label small" for="${id}">${OB.esc(OB.t(s.label))}</label></div>${help}</div>`;
       case 'number':
-        return `<div class="col-6"><div class="form-label">${OB.esc(s.label)}</div><input type="number" step="any" class="form-control form-control-sm" id="${id}" ${attr} value="${OB.esc(v)}">${help}</div>`;
+        return `<div class="col-6"><div class="form-label">${OB.esc(OB.t(s.label))}</div><input type="number" step="any" class="form-control form-control-sm" id="${id}" ${attr} value="${OB.esc(v)}">${help}</div>`;
       case 'select':
-        return `<div class="col-6"><div class="form-label">${OB.esc(s.label)}</div><select class="form-select form-select-sm" id="${id}" ${attr}>
-          ${s.choices.map((ch) => `<option value="${OB.esc(ch.value)}" ${String(ch.value) === String(v) ? 'selected' : ''}>${OB.esc(ch.label)}</option>`).join('')}</select>${help}</div>`;
+        return `<div class="col-6"><div class="form-label">${OB.esc(OB.t(s.label))}</div><select class="form-select form-select-sm" id="${id}" ${attr}>
+          ${s.choices.map((ch) => `<option value="${OB.esc(ch.value)}" ${String(ch.value) === String(v) ? 'selected' : ''}>${OB.esc(OB.t(ch.label))}</option>`).join('')}</select>${help}</div>`;
       case 'multi':
-        return `<div class="col-12"><div class="form-label">${OB.esc(s.label)}</div>${s.choices.map((ch) => `<div class="form-check form-check-inline">
+        return `<div class="col-12"><div class="form-label">${OB.esc(OB.t(s.label))}</div>${s.choices.map((ch) => `<div class="form-check form-check-inline">
           <input class="form-check-input" type="checkbox" ${attr} value="${OB.esc(ch.value)}" ${(v || []).includes(ch.value) ? 'checked' : ''}>
-          <label class="form-check-label small">${OB.esc(ch.label)}</label></div>`).join('')}${help}</div>`;
+          <label class="form-check-label small">${OB.esc(OB.t(ch.label))}</label></div>`).join('')}${help}</div>`;
       case 'textarea':
-        return `<div class="col-12"><div class="form-label">${OB.esc(s.label)}</div><textarea class="form-control form-control-sm mono" rows="2" id="${id}" ${attr}>${OB.esc(v || '')}</textarea>${help}</div>`;
+        return `<div class="col-12"><div class="form-label">${OB.esc(OB.t(s.label))}</div><textarea class="form-control form-control-sm mono" rows="2" id="${id}" ${attr}>${OB.esc(v || '')}</textarea>${help}</div>`;
       default:
-        return `<div class="col-12"><div class="form-label">${OB.esc(s.label)}</div><input class="form-control form-control-sm" id="${id}" ${attr} value="${OB.esc(v || '')}">${help}</div>`;
+        return `<div class="col-12"><div class="form-label">${OB.esc(OB.t(s.label))}</div><input class="form-control form-control-sm" id="${id}" ${attr} value="${OB.esc(v || '')}">${help}</div>`;
     }
   }
 
@@ -55,16 +57,16 @@
           return `<div class="check-row ${on ? 'on' : ''} ${c.available ? '' : 'disabled'}" data-check="${c.id}">
             <div class="d-flex align-items-center gap-2">
               <input class="form-check-input m-0" type="checkbox" data-toggle="${c.id}" ${on ? 'checked' : ''} ${c.available ? '' : 'disabled'}>
-              <span class="fw-semibold">${OB.esc(c.name)}</span>
-              <span class="badge engine ${tool ? 'engine-tool' : 'engine-builtin'}">${OB.esc(c.engine)}</span>
-              <span class="ms-auto small text-body-secondary text-nowrap">${nTargets && n !== undefined ? `${n}/${nTargets} applicable` : ''}</span>
+              <span class="fw-semibold">${OB.esc(OB.t(c.name))}</span>
+              <span class="badge engine ${tool ? 'engine-tool' : 'engine-builtin'}">${OB.esc(OB.t(c.engine))}</span>
+              <span class="ms-auto small text-body-secondary text-nowrap">${nTargets && n !== undefined ? OB.t('{a}/{b} applicable').replace('{a}', n).replace('{b}', nTargets) : ''}</span>
               ${(c.options || []).length || c.id === 'idor' ? `<button class="btn btn-sm btn-link p-0 text-decoration-none" data-opts="${c.id}">${openOpts[c.id] ? OB.t('options') + ' ▴' : OB.t('options') + ' ▾'}</button>` : ''}
             </div>
-            <div class="desc">${OB.esc(c.description)}${c.optIn ? ` <b>${OB.t('Not part of the presets; tick it yourself.')}</b>` : ''}</div>
-            ${c.available ? '' : `<div class="small text-warning mt-1">${OB.esc(c.unavailable)} · <a href="#/settings">Settings</a></div>`}
+            <div class="desc">${OB.esc(OB.t(c.description))}${c.optIn ? ` <b>${OB.t('Not part of the presets; tick it yourself.')}</b>` : ''}</div>
+            ${c.available ? '' : `<div class="small text-warning mt-1">${OB.esc(OB.tx(c.unavailable))} · <a href="#/settings">${OB.t('Settings')}</a></div>`}
             ${openOpts[c.id] ? `<div class="opts"><div class="row g-2">${(c.options || []).map((s) => optionInput(c, s)).join('')}
-              ${c.id === 'idor' ? `<div class="col-12 d-flex align-items-center gap-2"><span class="small">${sessions.length} session(s): ${sessions.map((s) => OB.esc(s.name)).join(', ')}</span>
-                <button class="btn btn-sm btn-outline-secondary ms-auto" data-sessions="1">Manage sessions</button></div>` : ''}</div></div>` : ''}
+              ${c.id === 'idor' ? `<div class="col-12 d-flex align-items-center gap-2"><span class="small">${OB.t('{n} session(s)').replace('{n}', sessions.length)}: ${sessions.map((s) => OB.esc(s.name)).join(', ')}</span>
+                <button class="btn btn-sm btn-outline-secondary ms-auto" data-sessions="1">${OB.t('Manage sessions')}</button></div>` : ''}</div></div>` : ''}
           </div>`;
         }).join('')}</div>`).join('');
     updateRun();
@@ -135,14 +137,14 @@
 
   function sessionsModal() {
     let editing = null;
-    const body = OB.modal('Sessions (auth contexts for IDOR replay)', `
+    const body = OB.modal(OB.t('Sessions (auth contexts for IDOR replay)'), `
       <div class="row g-3"><div class="col-lg-6"><div id="ss-list"></div></div>
       <div class="col-lg-6"><div class="row g-2">
-        <div class="col-7"><div class="form-label">Name</div><input class="form-control" id="ss-name" placeholder="e.g. bob (user)"></div>
-        <div class="col-5"><div class="form-label">Privilege</div><select class="form-select" id="ss-priv"><option value="1">user (1)</option><option value="2">admin (2)</option><option value="3">super admin (3)</option><option value="0">guest (0)</option></select></div>
-        <div class="col-12"><div class="form-label">Auth headers (one per line)</div><textarea class="form-control mono" rows="4" id="ss-headers" placeholder="Cookie: session=...&#10;Authorization: Bearer eyJ..."></textarea></div>
-        <div class="col-12 d-flex gap-2"><button class="btn btn-sm btn-accent" id="ss-save">Add session</button><button class="btn btn-sm btn-outline-secondary" id="ss-new">New</button></div>
-        <div class="col-12 small text-body-secondary">The built-in <b>anonymous</b> session strips auth headers and session cookies. Owner = the captured request unless chosen in the IDOR options.</div>
+        <div class="col-7"><div class="form-label">${OB.t('Name')}</div><input class="form-control" id="ss-name" placeholder="${OB.t('e.g. bob (user)')}"></div>
+        <div class="col-5"><div class="form-label">${OB.t('Privilege')}</div><select class="form-select" id="ss-priv">${[[1, 'user (1)'], [2, 'admin (2)'], [3, 'super admin (3)'], [0, 'guest (0)']].map(([v, l]) => `<option value="${v}">${OB.t(l)}</option>`).join('')}</select></div>
+        <div class="col-12"><div class="form-label">${OB.t('Auth headers (one per line)')}</div><textarea class="form-control mono" rows="4" id="ss-headers" placeholder="Cookie: session=...&#10;Authorization: Bearer eyJ..."></textarea></div>
+        <div class="col-12 d-flex gap-2"><button class="btn btn-sm btn-accent" id="ss-save">${OB.t('Add session')}</button><button class="btn btn-sm btn-outline-secondary" id="ss-new">${OB.t('New')}</button></div>
+        <div class="col-12 small text-body-secondary">${OB.t('The built-in anonymous session strips auth headers and session cookies. Owner = the captured request unless chosen in the IDOR options.')}</div>
       </div></div></div>`);
     const $ = (s) => body.querySelector(s);
     const edit = (s) => {
@@ -150,21 +152,21 @@
       $('#ss-name').value = s ? s.name : '';
       $('#ss-priv').value = s ? s.privilege : 1;
       $('#ss-headers').value = s ? (s.headers || []).map((h) => h.name + ': ' + h.value).join('\n') : '';
-      $('#ss-save').textContent = s ? 'Update session' : 'Add session';
+      $('#ss-save').textContent = OB.t(s ? 'Update session' : 'Add session');
     };
     const list = () => {
       $('#ss-list').innerHTML = sessions.map((s) => `<div class="d-flex align-items-center gap-2 py-1 border-bottom" data-sid="${OB.esc(s.id)}">
         <span class="badge text-bg-${s.anonymous ? 'secondary' : s.privilege >= 2 ? 'danger' : 'primary'}">${s.privilege}</span>
         <span class="fw-semibold">${OB.esc(s.name)}</span>
-        <span class="small text-body-secondary ellipsis" style="max-width:200px">${s.anonymous ? 'no credentials' : OB.esc((s.headers || []).map((h) => h.name).join(', '))}</span>
-        ${s.anonymous ? '' : '<button class="btn btn-sm btn-link ms-auto p-0" data-a="edit">edit</button><button class="btn btn-sm btn-link text-danger p-0" data-a="del">delete</button>'}</div>`).join('');
+        <span class="small text-body-secondary ellipsis" style="max-width:200px">${s.anonymous ? OB.t('no credentials') : OB.esc((s.headers || []).map((h) => h.name).join(', '))}</span>
+        ${s.anonymous ? '' : `<button class="btn btn-sm btn-link ms-auto p-0" data-a="edit">${OB.t('edit')}</button><button class="btn btn-sm btn-link text-danger p-0" data-a="del">${OB.t('delete')}</button>`}</div>`).join('');
     };
     list();
     $('#ss-new').addEventListener('click', () => edit(null));
     $('#ss-save').addEventListener('click', async () => {
       const b = { id: editing, name: $('#ss-name').value.trim(), privilege: Number($('#ss-priv').value), headersText: $('#ss-headers').value };
-      if (!b.name) return OB.toast('Give the session a name', 'warning');
-      try { await OB.post('/api/rbac/sessions', b); await loadSessions(); list(); edit(null); if (root) renderChecks(); OB.toast('Session saved', 'success'); } catch (e) { OB.fail(e); }
+      if (!b.name) return OB.toast(OB.t('Give the session a name'), 'warning');
+      try { await OB.post('/api/rbac/sessions', b); await loadSessions(); list(); edit(null); if (root) renderChecks(); OB.toast(OB.t('Session saved'), 'success'); } catch (e) { OB.fail(e); }
     });
     $('#ss-list').addEventListener('click', async (ev) => {
       const a = ev.target.closest('[data-a]');
@@ -190,10 +192,10 @@
       <th style="width:78px">${OB.t('Severity')}</th><th>${OB.t('Finding')}</th><th style="width:30%">${OB.t('Endpoint')}</th><th style="width:17%">${OB.t('Where')}</th><th style="width:16%">${OB.t('Check')}</th></tr></thead><tbody>
       ${items.map((f) => `<tr data-f="${OB.esc(f.id)}">
         <td>${OB.sevBadge(f.severity)}</td>
-        <td class="ellip" title="${OB.esc(f.title)}">${OB.esc(f.title)} <span class="conf">${OB.esc(f.confidence)}</span></td>
+        <td class="ellip" title="${OB.esc(OB.tx(f.title))}">${OB.esc(OB.tx(f.title))} <span class="conf">${OB.esc(OB.t(f.confidence))}</span></td>
         <td class="ellip mono small" title="${OB.esc(f.url || '')}">${f.method ? OB.esc(f.method) + ' ' : ''}${OB.esc(f.url || f.host || '')}</td>
         <td class="ellip mono small" title="${OB.esc(f.location || '')}">${OB.esc(f.location || '')}</td>
-        <td class="ellip small">${OB.esc(f.checkName)}</td></tr>`).join('')}</tbody></table>`;
+        <td class="ellip small">${OB.esc(OB.t(f.checkName))}</td></tr>`).join('')}</tbody></table>`;
   }
 
   function jobCard(job) {
@@ -202,18 +204,19 @@
     const el = OB.el(`<div class="card job-card ${ui.collapsed ? 'collapsed' : ''}" data-job="${job.id}">
       <div class="card-header d-flex align-items-center gap-2 flex-wrap">
         <span class="job-caret">▾</span>
-        <span class="fw-semibold">${OB.esc(job.label)}</span> ${OB.jobBadge(job.status)} ${sevPills(job.severities)}
-        <span class="ms-auto small text-body-secondary">${job.requests} ${OB.t('req')} · ${OB.dur(job.startedAt, job.finishedAt)} · ${OB.ago(job.createdAt)}</span>
-        ${active ? `<button class="btn btn-sm btn-outline-danger" data-a="cancel">${OB.t('Cancel')}</button>` : ''}
+        <span class="fw-semibold">${OB.esc(OB.tx(job.label))}</span> ${OB.jobBadge(job.status)} ${sevPills(job.severities)}
+        <span class="ms-auto d-flex align-items-center gap-2"><span class="small text-body-secondary">${job.requests} ${OB.t('req')} · ${OB.dur(job.startedAt, job.finishedAt)} · ${OB.ago(job.createdAt)}</span>
+        ${active ? `<button class="btn btn-sm btn-outline-danger" data-a="cancel">${OB.t('Cancel')}</button>` : OB.deleteButton(job.id)}</span>
       </div>
       <div class="card-body p-2">
-        ${job.error ? `<div class="alert alert-danger py-2 small mb-2">${OB.esc(job.error)}</div>` : ''}
-        ${(job.warnings || []).map((w) => `<div class="alert alert-warning py-1 px-2 small mb-2">${OB.esc(w)}</div>`).join('')}
-        <div class="mb-2">${(job.checks || []).map((c) => `<span class="check-chip ${c.status}" title="${OB.esc(c.error || c.note || '')}">
-          <span class="dot"></span>${OB.esc(c.name)} · ${c.status === 'running' ? `${c.done}/${c.targets}` : c.status}${c.findings ? ` · <b>${c.findings}</b>` : ''}</span>`).join('')}</div>
+        ${job.error ? `<div class="alert alert-danger py-2 small mb-2">${OB.esc(OB.tx(job.error))}</div>` : ''}
+        ${(job.warnings || []).map((w) => `<div class="alert alert-warning py-1 px-2 small mb-2">${OB.esc(OB.tx(w))}</div>`).join('')}
+        <div class="mb-2">${(job.checks || []).map((c) => `<span class="check-chip ${c.status}" title="${OB.esc(OB.tx(c.error || c.note || ''))}">
+          <span class="dot"></span>${OB.esc(OB.t(c.name))} · ${c.status === 'running' ? `${c.done}/${c.targets}` : OB.t(c.status)}${c.findings ? ` · <b>${c.findings}</b>` : ''}</span>`).join('')}</div>
+        ${(job.checks || []).filter((c) => c.error || c.note).map((c) => `<div class="small text-body-secondary mb-1">${OB.esc(OB.t(c.name))}: ${OB.esc(OB.tx(c.error || c.note))}</div>`).join('')}
         <div class="d-flex gap-2 mb-2 align-items-center flex-wrap">
           <select class="form-select form-select-sm" style="width:auto" data-a="sev"><option value="">${OB.t('All severities')}</option>${SEVS.map((s) => `<option value="${s}" ${ui.severity === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
-          <select class="form-select form-select-sm" style="width:auto" data-a="check"><option value="">${OB.t('All checks')}</option>${(job.checks || []).map((c) => `<option value="${c.id}" ${ui.check === c.id ? 'selected' : ''}>${OB.esc(c.name)}</option>`).join('')}</select>
+          <select class="form-select form-select-sm" style="width:auto" data-a="check"><option value="">${OB.t('All checks')}</option>${(job.checks || []).map((c) => `<option value="${c.id}" ${ui.check === c.id ? 'selected' : ''}>${OB.esc(OB.t(c.name))}</option>`).join('')}</select>
           <input class="form-control form-control-sm" style="max-width:200px" placeholder="${OB.t('Search findings')}" data-a="q" value="${OB.esc(ui.q || '')}">
           <a class="btn btn-sm btn-outline-secondary ms-auto" href="${OB.withToken(`/api/scan/jobs/${job.id}/report?download=1&lang=${OB.lang}`)}">${OB.t('Download report')}</a>
           <button class="btn btn-sm btn-outline-secondary" data-a="log">${ui.log ? OB.t('Hide log') : OB.t('Show log')}</button>
@@ -231,6 +234,7 @@
     el.addEventListener('click', async (ev) => {
       const tr = ev.target.closest('tr[data-f]');
       if (tr) return showFinding(job.id, tr.dataset.f);
+      if (ev.target.closest('[data-delete]')) { if (await OB.deleteResult('/api/scan/jobs/' + job.id)) refreshJobs(); return; }
       const a = ev.target.closest('[data-a]');
       if (!a) return;
       if (a.dataset.a === 'cancel') {
@@ -264,18 +268,20 @@
     OB.showFinding(f, `/api/scan/jobs/${jobId}/findings/${fid}/report`);
   }
 
-  async function refreshJobs() {
+  // cards are added between requests, so two runs at a time would add them twice
+  const refreshJobs = OB.single(async () => {
     if (!root) return;
     const box = OB.$(root, '#sc-jobs');
-    const list = await OB.api('/api/scan/jobs');
+    const list = await history.load();
     if (!root) return;
     if (!list.length) { box.innerHTML = OB.empty(OB.t('Select targets, tick checks and press Run. Findings from every check are merged here.')); return; }
-    if (box.querySelector('.empty')) box.innerHTML = '';
+    if (box.querySelector(':scope > .empty')) box.innerHTML = '';
     const present = new Set(list.map((j) => j.id));
     OB.$$(box, '[data-job]').forEach((c) => { if (!present.has(c.dataset.job)) c.remove(); });
     let prev = null;
     for (const s of list) {
-      const ui = (jobUi[s.id] = jobUi[s.id] || {});
+      const ui = (jobUi[s.id] = jobUi[s.id] || { collapsed: s !== list[0] && !!s.finishedAt && s.finishedAt < opened });
+      if (s.id === history.focus) ui.collapsed = false;
       const sig = [s.status, s.findings, s.requests, (s.warnings || []).length, (s.checks || []).map((c) => c.status + c.done + c.findings).join()].join('|');
       let el = box.querySelector(`[data-job="${s.id}"]`);
       const typing = el && el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
@@ -296,7 +302,8 @@
       }
       prev = el;
     }
-  }
+    history.done(box, refreshJobs);
+  });
 
   // ------------------------------------------------------------------ view
 
@@ -305,6 +312,7 @@
     async mount(el, state) {
       root = el;
       allCollapsed = false;
+      history = OB.history('/api/scan/jobs', state.result, 'data-job');
       el.innerHTML = `
         <div class="ob-page-head"><div><h1>${OB.t('Scanner')}</h1><div class="sub">${OB.t('Tick the checks to run — built-in probes and external tools share one findings list. New checks appear here automatically.')}</div></div></div>
         <div class="row g-3">
@@ -353,7 +361,7 @@
       });
       OB.$$(el, '[data-preset]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.preset)));
       OB.$(el, '#sc-run').addEventListener('click', run);
-      OB.$(el, '#sc-clear').addEventListener('click', async () => { try { await OB.post('/api/scan/jobs/clear'); refreshJobs(); } catch (e) { OB.fail(e); } });
+      OB.$(el, '#sc-clear').addEventListener('click', async () => { if (await OB.deleteFinished('/api/scan/jobs/clear')) refreshJobs(); });
       OB.$(el, '#sc-collapse').addEventListener('click', () => {
         allCollapsed = !allCollapsed;
         OB.$$(root, '#sc-jobs .job-card').forEach((c) => {

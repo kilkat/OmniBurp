@@ -16,50 +16,39 @@
   const status = (s) => `<span class="badge text-bg-${STATUS_CLS[s] || 'secondary'}">${OB.t(STATUS[s] || s)}</span>`;
   const where = (id, line, col) => `data-code="${OB.esc(id)}:${line || 1}:${col || 1}"`;
 
-  /** Opens a file at a line. Also used by other views. */
-  OB.showCode = async function (id, line, column) {
-    const start = Math.max(1, Number(line) - 25);
-    try {
-      // minified code has everything in one line: there the column decides what is shown
-      const f = await OB.api(`/api/code/files/${encodeURIComponent(id)}?line=${Number(column) > 400 ? line : start}&column=${Number(column) > 400 ? Number(column) - 300 : 1}&count=400`);
-      const body = OB.modal(f.name, `<div class="small text-body-secondary mb-2">${OB.esc(f.lang)} · ${OB.fmt(f.lines)} ${OB.t('lines')} · ${OB.t('from line')} ${f.line}</div>
-        <div class="code-view">${f.text.split('\n').map((l, i) => `<div class="${f.line + i === Number(line) ? 'hit' : ''}"><span>${f.line + i}</span><code>${OB.esc(l) || ' '}</code></div>`).join('')}</div>`);
-      const hit = body.querySelector('.hit');
-      if (hit) setTimeout(() => hit.scrollIntoView({ block: 'center' }), 250);
-    } catch (e) { OB.fail(e); }
-  };
-
   // ------------------------------------------------------------------ issue
 
-  async function showIssue(id) {
+  /** A saved vulnerability with its code. Also opened from the AI view. */
+  OB.showIssue = async function (id) {
     let i;
     try { i = await OB.api('/api/code/issues/' + id); } catch (e) { return OB.fail(e); }
     const row = (k, v, mono) => (v ? `<dt>${OB.t(k)}</dt><dd class="${mono ? 'mono small' : ''}">${OB.esc(v).replace(/\n/g, '<br>')}</dd>` : '');
-    const live = code.files.some((f) => f.id === i.fileId);
     const body = OB.modal(`${i.severity.toUpperCase()} · ${i.title}`, `
       <div class="d-flex gap-2 align-items-center flex-wrap mb-2">${status(i.status)} ${i.vulnClass ? `<span class="chip m-0">${OB.esc(i.vulnClass)}</span>` : ''} ${i.cwe ? `<span class="chip m-0">${OB.esc(i.cwe)}</span>` : ''}
         <span class="small text-body-secondary ms-auto">${OB.esc(i.model || '')} · ${new Date(i.ts).toLocaleString()}</span></div>
       ${i.status === 'open' ? `<div class="alert alert-secondary small py-2">${OB.t('Found by reading the code; no request has proven it yet.')}</div>` : ''}
-      <dl class="kv mb-2">${row('Code', `${i.file}:${i.line}${i.name ? ' · ' + i.name : ''}`, true)}${row('Data flow', i.flow, true)}${row('Details', i.detail)}${row('Impact', i.impact)}${row('Payload', i.payload, true)}${row('How to verify', i.test)}${row('Route', i.route, true)}${row('Note', i.note)}${row('Remediation', i.remediation)}</dl>
-      ${i.code ? OB.raw(i.code) : ''}
+      <div class="mb-3" data-cv></div>
+      <dl class="kv mb-2">${row('Data flow', i.flow, true)}${row('Details', i.detail)}${row('Impact', i.impact)}${row('Payload', i.payload, true)}${row('How to verify', i.test)}${row('Route', i.route, true)}${row('Note', i.note)}${row('Remediation', i.remediation)}</dl>
       ${i.request || i.response ? `<div class="mt-2">${OB.reqResp(i.request || '', i.response || '')}</div>` : ''}
       <div class="d-flex gap-2 mt-3 flex-wrap">
-        ${live ? `<button class="btn btn-sm btn-outline-secondary" ${where(i.fileId, i.line, i.column)}>${OB.t('Open code')}</button>` : ''}
+        ${i.fileId ? `<button class="btn btn-sm btn-outline-secondary" data-file="${OB.esc(i.fileId)}">${OB.t('All detections in this file')}</button>` : ''}
         ${i.endpointId ? `<button class="btn btn-sm btn-outline-secondary" data-go="${OB.esc(i.endpointId)}">${OB.t('Open endpoint')}</button>` : ''}
         ${Object.keys(STATUS).filter((s) => s !== i.status).map((s) => `<button class="btn btn-sm btn-outline-secondary" data-status="${s}">${OB.t('Mark as')}: ${OB.t(STATUS[s])}</button>`).join('')}
         <button class="btn btn-sm btn-outline-danger ms-auto" data-delete="1">${OB.t('Delete')}</button></div>
       ${OB.reportButtons('/api/code/issues/' + i.id + '/report')}`);
+    OB.codeOf(body.querySelector('[data-cv]'), { issue: i.id, code_view: i.view, code: i.code });
     const close = () => bootstrap.Modal.getInstance(document.getElementById('ob-modal')).hide();
+    const load = () => root && reload();
     body.onclick = async (ev) => {
-      const c = ev.target.closest('[data-code]'), s = ev.target.closest('[data-status]'), g = ev.target.closest('[data-go]');
+      const c = ev.target.closest('[data-file]'), s = ev.target.closest('[data-status]'), g = ev.target.closest('[data-go]');
       try {
-        if (c) { const [f, l, col] = c.dataset.code.split(':'); body.onclick = null; OB.showCode(f, l, col); }
+        if (c) { body.onclick = null; OB.showCode(c.dataset.file); }
         else if (g) { close(); OB.go('endpoints', { id: g.dataset.go }); }
         else if (s) { await OB.post('/api/code/issues/' + i.id, { status: s.dataset.status }); close(); load(); }
         else if (ev.target.closest('[data-delete]') && confirm(OB.t('Delete this saved vulnerability? This cannot be undone.'))) { await OB.api('/api/code/issues/' + i.id, { method: 'DELETE' }); close(); load(); }
       } catch (e) { OB.fail(e); }
     };
-  }
+  };
 
   // ------------------------------------------------------------------ tabs
 
@@ -79,7 +68,7 @@
     units() {
       const l = audit.units.filter((u) => (!filter.verdict || (filter.verdict === 'open' ? !u.verdict : u.verdict === filter.verdict)) && has(u.file, u.name, u.note));
       const sel = `<select class="form-select form-select-sm" style="width:auto" data-f="verdict" aria-label="${OB.t('Result')}">${[['', 'All'], ['open', 'not audited yet'], ...Object.entries(VERDICT).map(([k, v]) => [k, v[1]])].map(([k, t]) => `<option value="${k}" ${filter.verdict === k ? 'selected' : ''}>${OB.t(t)}</option>`).join('')}</select>`;
-      return [sel, l.length ? table([['Unit'], ['File', '32%'], ['Result', '120px'], ['Note', '28%']], l.slice(0, 500).map((u) => `<tr ${where(u.fileId, u.line, u.column)}><td class="ellip mono small" title="${OB.esc(u.name)}">${OB.esc(u.name)}</td>
+      return [sel, l.length ? table([['Unit'], ['File', '32%'], ['Result', '120px'], ['Note', '28%']], l.slice(0, 500).map((u) => `<tr data-file="${OB.esc(u.fileId)}" data-unit="${OB.esc(u.id)}"><td class="ellip mono small" title="${OB.esc(u.name)}">${OB.esc(u.name)}</td>
         <td class="ellip mono small" title="${OB.esc(u.file)}">${short(u.file)}:${u.line}</td><td>${verdict(u.verdict)}</td><td class="ellip small" title="${OB.esc(u.note || '')}">${OB.esc(u.note || '')}</td></tr>`).join('')) + more(l.length, 500) : OB.empty(OB.t('Nothing matches the filter.'))];
     },
     routes() {
@@ -94,15 +83,15 @@
     },
     leads() {
       const kinds = Object.keys(LEADS).filter((k) => code.totals[k]);
-      const l = code.hits.filter((h) => (!filter.kind || h.type === filter.kind) && has(h.title, h.value, h.snippet, h.file));
+      const l = code.hits.filter((h) => (!filter.kind || h.type === filter.kind) && has(h.title, OB.tx(h.title), h.value, h.snippet, h.file));
       return [`<select class="form-select form-select-sm" style="width:auto" data-f="kind" aria-label="${OB.t('Type')}"><option value="">${OB.t('All')}</option>${kinds.map((k) => `<option value="${k}" ${filter.kind === k ? 'selected' : ''}>${OB.t(LEADS[k])} (${code.totals[k]})</option>`).join('')}</select>
         <span class="small text-body-secondary">${OB.t('Pattern matches, not findings. The AI gets them as hints.')}</span>`,
-        l.length ? table([['Severity', '78px'], ['Lead', '30%'], ['Text'], ['Code', '26%']], l.slice(0, 500).map((h) => `<tr ${where(h.fileId, h.line, h.column)}><td>${OB.sevBadge(h.severity)}</td><td class="ellip" title="${OB.esc(h.title)}">${OB.esc(h.title)}</td>
-          <td class="ellip mono small" title="${OB.esc(h.snippet || h.value || '')}">${OB.esc(h.snippet || h.value || '')}</td><td class="ellip mono small">${short(h.file)}:${h.line}</td></tr>`).join('')) + more(l.length, 500) : OB.empty(OB.t('Nothing matches the filter.'))];
+        l.length ? table([['Severity', '78px'], ['Lead', '30%'], ['Text'], ['Code', '26%']], l.slice(0, 500).map((h) => `<tr ${where(h.fileId, h.line, h.column)}><td>${OB.sevBadge(h.severity)}</td><td class="ellip" title="${OB.esc(OB.tx(h.title))}">${OB.esc(OB.tx(h.title))}</td>
+          <td class="ellip mono small" title="${OB.esc(h.snippet || h.value || '')}">${OB.marked(h.snippet || h.value || '', h.match, h.severity)}</td><td class="ellip mono small">${short(h.file)}:${h.line}</td></tr>`).join('')) + more(l.length, 500) : OB.empty(OB.t('Nothing matches the filter.'))];
     },
     files() {
       const l = code.files.filter((f) => has(f.name, f.lang));
-      return [`<button class="btn btn-sm btn-outline-secondary" data-search="1">${OB.t('Search in code')}</button>`, l.length ? table([['File'], ['Language', '90px'], ['Size', '90px'], ['', '110px']], l.slice(0, 500).map((f) => `<tr ${where(f.id, 1, 1)}><td class="ellip mono small" title="${OB.esc(f.name)}">${OB.esc(f.name)}</td><td class="small">${OB.esc(f.lang)}</td>
+      return [`<button class="btn btn-sm btn-outline-secondary" data-search="1">${OB.t('Search in code')}</button>`, l.length ? table([['File'], ['Language', '90px'], ['Size', '90px'], ['', '110px']], l.slice(0, 500).map((f) => `<tr data-file="${OB.esc(f.id)}"><td class="ellip mono small" title="${OB.esc(f.name)}">${OB.esc(f.name)}</td><td class="small">${OB.esc(f.lang)}</td>
         <td class="small">${OB.fmt(Math.ceil(f.size / 1024))} KB</td><td>${f.library ? `<span class="badge text-bg-secondary">${OB.t('Library')}</span>` : ''}</td></tr>`).join('')) + more(l.length, 500) : OB.empty(OB.t('Nothing matches the filter.'))];
     },
     engine() {
@@ -141,7 +130,7 @@
       ${code.folder ? `<div class="small mt-2">${OB.t('Source folder')}: <span class="mono">${OB.esc(code.folder.path)}</span>${code.folder.skippedSecret ? ` · ${OB.t('{n} credential file(s) left out').replace('{n}', code.folder.skippedSecret)}` : ''} <button class="btn btn-sm btn-link p-0" id="cd-unfolder">${OB.t('Remove')}</button></div>` : ''}`;
   }
 
-  async function load() {
+  async function reload() {
     const [c, a, s] = await Promise.all([OB.api('/api/code'), OB.api('/api/code/audit'), OB.api('/api/code/sast')]);
     if (!root) return;
     code = c; audit = a; sast = s;
@@ -153,7 +142,7 @@
     const now = `${v.code}|${v.audits}|${v.busy}`;
     if (!root || (now === seen && !running)) return;
     seen = now;
-    await load();
+    await reload();
   }
 
   // ------------------------------------------------------------------ actions
@@ -167,7 +156,7 @@
       const body = OB.modal(`${method} ${r.path}`, `<div class="mb-2">${OB.statusBadge(p.status)} ${OB.t(text)}</div>${p.endpointId ? `<button class="btn btn-sm btn-accent mb-2" id="cd-open">${OB.t('Open endpoint')}</button>` : ''}${OB.reqResp(p.request, p.response)}`);
       const b = body.querySelector('#cd-open');
       if (b) b.addEventListener('click', () => { bootstrap.Modal.getInstance(document.getElementById('ob-modal')).hide(); OB.go('endpoints', { id: p.endpointId }); });
-      load();
+      reload();
     } catch (e) { OB.fail(e); }
   }
 
@@ -176,7 +165,7 @@
       <div class="d-flex gap-2"><input class="form-control mono" id="cd-path" placeholder="C:\\src\\shop" value="${OB.esc(code && code.folder ? code.folder.path : '')}"><button class="btn btn-accent" id="cd-load">${OB.t('Load')}</button></div>
       <div class="small text-body-secondary mt-2">${OB.t('For source code you hold, such as an open source target. Credential files are left out, and the AI only sees this code when you allow it in the run.')}</div>`);
     body.querySelector('#cd-load').addEventListener('click', async () => {
-      try { await OB.post('/api/code/folder', { path: body.querySelector('#cd-path').value.trim() }); bootstrap.Modal.getInstance(document.getElementById('ob-modal')).hide(); load(); } catch (e) { OB.fail(e); }
+      try { await OB.post('/api/code/folder', { path: body.querySelector('#cd-path').value.trim() }); bootstrap.Modal.getInstance(document.getElementById('ob-modal')).hide(); reload(); } catch (e) { OB.fail(e); }
     });
   }
 
@@ -203,22 +192,24 @@
       if ((b = on('[data-tab]'))) { tab = b.dataset.tab; OB.$(root, '#cd-list').scrollTop = 0; render(); }
       else if ((b = on('[data-probe]'))) await probe(code.routes[Number(b.dataset.probe)]);
       else if ((b = on('[data-go]'))) OB.go('endpoints', { id: b.dataset.go });
-      else if ((b = on('[data-sast-stop]'))) { await OB.post('/api/code/sast/cancel'); load(); }
-      else if ((b = on('[data-sast]'))) { await OB.post('/api/code/sast', { engine: b.dataset.sast }); load(); }
+      else if ((b = on('[data-sast-stop]'))) { await OB.post('/api/code/sast/cancel'); reload(); }
+      else if ((b = on('[data-sast]'))) { await OB.post('/api/code/sast', { engine: b.dataset.sast }); reload(); }
       else if (on('[data-search]')) searchModal();
       else if (on('#cd-audit')) OB.go('ai', { mode: 'audit', again: audit.audited >= audit.total });
       else if (on('#cd-folder')) folderModal();
-      else if (on('#cd-unfolder')) { await OB.post('/api/code/folder', { path: '' }); load(); }
+      else if (on('#cd-unfolder')) { await OB.post('/api/code/folder', { path: '' }); reload(); }
       else if ((b = on('#cd-fetch'))) {
         b.disabled = true;
         const r = await OB.post('/api/code/fetch');
         OB.toast(OB.t('{a} of {b} received').replace('{a}', r.received).replace('{b}', r.referenced), 'info');
-        load();
+        reload();
       } else if (on('#cd-clear')) {
         if (!confirm(OB.t('Delete all saved audit results and vulnerabilities? This cannot be undone.'))) return;
         await OB.post('/api/code/audit/clear');
-        load();
-      } else if ((b = on('[data-issue]'))) showIssue(b.dataset.issue);
+        reload();
+      } else if ((b = on('[data-issue]'))) OB.showIssue(b.dataset.issue);
+      else if ((b = on('[data-unit]'))) OB.showCode(b.dataset.file, 0, 0, b.dataset.unit);
+      else if ((b = on('[data-file]'))) OB.showCode(b.dataset.file);
       else if ((b = on('[data-code]'))) OB.showCode(...b.dataset.code.split(':'));
     } catch (e) { OB.fail(e); }
   }
@@ -244,7 +235,7 @@
         const f = ev.target.closest('[data-f]');
         if (f) { filter[f.dataset.f] = f.type === 'checkbox' ? f.checked : f.value; render(); }
         if (ev.target.id === 'cd-sarif' && ev.target.files[0]) {
-          try { const r = await OB.post('/api/code/sast/import', { sarif: await ev.target.files[0].text() }); OB.toast(OB.t('{n} result(s) imported').replace('{n}', r.results), 'success'); load(); } catch (e) { OB.fail(e); }
+          try { const r = await OB.post('/api/code/sast/import', { sarif: await ev.target.files[0].text() }); OB.toast(OB.t('{n} result(s) imported').replace('{n}', r.results), 'success'); reload(); } catch (e) { OB.fail(e); }
         }
       });
       poll = OB.poller(tick, 1500);

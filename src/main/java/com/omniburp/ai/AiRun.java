@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.net.RawResponse;
+import com.omniburp.project.ResultStore;
 import com.omniburp.scan.Finding;
 import com.omniburp.util.Json;
 import com.omniburp.util.Text;
@@ -223,6 +224,68 @@ public class AiRun {
 
     public synchronized List<Event> eventsCopy() {
         return new ArrayList<>(events);
+    }
+
+    // ------------------------------------------------------------------ saving
+
+    private static void strings(JsonNode l, java.util.function.Consumer<String> to) {
+        l.forEach(n -> to.accept(n.asText()));
+    }
+
+    private synchronized ObjectNode save(int requests) {
+        ObjectNode o = view(0);
+        // the view leaves the exchanges out
+        o.set("findings", Json.valueToTree(findings));
+        o.put("requests", requests).put("unitsDone", unitsDone.get());
+        o.set("issueIds", Json.valueToTree(List.copyOf(issueIds)));
+        return o;
+    }
+
+    private static AiRun load(ObjectNode o) {
+        AiRun r = Json.convert(o, AiRun.class);
+        r.seq = o.path("seq").asInt();
+        r.toolCalls.set(o.path("toolCalls").asInt());
+        r.unitsDone.set(o.path("unitsDone").asInt());
+        r.direct.set(o.path("requests").asInt());   // those of its jobs included, which may be deleted by now
+        strings(o.path("issueIds"), r.issueIds::add);
+        r.plan = o.path("plan").isArray() ? o.path("plan") : Json.arr();
+        for (JsonNode n : o.path("events")) r.events.add(Json.convert(n, Event.class));
+        for (JsonNode n : o.path("findings")) r.findings.add(Json.convert(n, Finding.class));
+        for (JsonNode n : o.path("suggestions")) r.suggestions.add(Json.convert(n, Suggestion.class));
+        return r;
+    }
+
+    /** How runs are saved with their project; {@code used} tells how many requests a run has sent. */
+    static ResultStore.Kind<AiRun> kind(java.util.function.ToIntFunction<AiRun> used) {
+        return new ResultStore.Kind<>() {
+            @Override
+            public String id(AiRun r) {
+                return r.id;
+            }
+
+            @Override
+            public ObjectNode summary(AiRun r) {
+                return r.view(Integer.MAX_VALUE).put("requests", used.applyAsInt(r));
+            }
+
+            @Override
+            public ObjectNode save(AiRun r) {
+                return r.save(used.applyAsInt(r));
+            }
+
+            @Override
+            public AiRun load(ObjectNode o) {
+                return AiRun.load(o);
+            }
+
+            @Override
+            public void interrupted(AiRun r) {
+                if (r.finished()) return;
+                r.event("error", ResultStore.INTERRUPTED);
+                r.finishedAt = Math.max(r.startedAt, r.finishedAt);
+                r.status = "cancelled";
+            }
+        };
     }
 
     public synchronized ObjectNode view(int since) {

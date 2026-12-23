@@ -7,7 +7,7 @@
   const PLAN_ICON = { done: '✓', in_progress: '●', pending: '○', skipped: '–' };
   let root = null, picker = null, poll = null, providers = [], settings = {}, inScope = 0;
   const form = { provider: 'claude', model: {}, custom: {}, effort: {}, program: '', scope: 'scope', mode: 'test' };
-  let units = null, watch = null, codeFolder = false;
+  let units = null, watch = null, codeFolder = false, history = null;
   const runUi = {};   // per run: { seq, collapsed, open: Set of expanded tool calls }
 
   // ------------------------------------------------------------------ model form
@@ -35,6 +35,8 @@
       <div class="small mb-2 d-flex gap-2 align-items-center flex-wrap">${status}
         <span class="text-body-secondary mono ellipsis" title="${OB.esc(p.path || '')}">${OB.esc(p.version || '')}</span>
         <a href="#" class="ms-auto" data-refresh="1">${OB.t('check again')}</a></div>
+      ${p.signedIn && p.billing ? `<div class="small mb-2 ${p.billing === 'api' ? 'text-warning-emphasis' : 'text-body-secondary'}">${p.billing === 'api' ? OB.t('Uses an API key: every run is billed by usage.')
+        : OB.t('Signed in with a subscription ({p}): runs use up its allowance and are not billed as API usage.').replace('{p}', OB.esc(p.id === 'claude' ? 'Claude ' + p.plan.replace(/^./, (c) => c.toUpperCase()) : p.plan))}</div>` : ''}
       <div class="row g-2">
         <div class="col-sm-8"><label class="form-label" for="ai-m">${OB.t('Model')}</label>
           <select class="form-select form-select-sm" id="ai-m">
@@ -196,9 +198,11 @@
     el.addEventListener('click', async (ev) => {
       const t = ev.target;
       if (await OB.suggestionClick(ev, (id) => (ui.advice || []).find((s) => s.id === id))) return;
-      const row = t.closest('tr[data-f]'), tool = t.closest('[data-ev]'), job = t.closest('[data-job-link]');
+      const row = t.closest('tr[data-f]'), issue = t.closest('tr[data-issue]'), tool = t.closest('[data-ev]'), job = t.closest('[data-job-link]');
       if (row) {
         try { OB.showFinding(await OB.api(`/api/ai/runs/${r.id}/findings/${row.dataset.f}`), `/api/ai/runs/${r.id}/findings/${row.dataset.f}/report`); } catch (e) { OB.fail(e); }
+      } else if (issue) {
+        OB.showIssue(issue.dataset.issue);
       } else if (tool) {
         const n = Number(tool.dataset.ev);
         if (ui.open.has(n)) ui.open.delete(n); else ui.open.add(n);
@@ -206,7 +210,9 @@
         tool.parentElement.innerHTML = eventHtml(e, ui);
       } else if (job) {
         ev.preventDefault();
-        OB.go(job.dataset.jobLink.startsWith('scan') ? 'scanner' : 'fuzzer');
+        OB.go(job.dataset.jobLink.startsWith('scan') ? 'scanner' : 'fuzzer', { result: job.dataset.jobLink });
+      } else if (t.closest('[data-delete]')) {
+        if (await OB.deleteResult('/api/ai/runs/' + r.id)) refresh();
       } else if (t.closest('[data-cancel]')) {
         try { await OB.post(`/api/ai/runs/${r.id}/cancel`); refresh(); } catch (e) { OB.fail(e); }
       }
@@ -228,15 +234,15 @@
     runUi[r.id].advice = r.suggestions;
     part(el, 'head', `<span class="badge text-bg-secondary">${OB.t({ test: 'Test', audit: 'Code audit', advise: 'Recommendations' }[r.mode])}</span>${r.auto ? `<span class="badge op-badge">${OB.t('automatic')}</span>` : ''}<span class="fw-semibold">${OB.esc(r.providerName)} · ${OB.esc(r.model)}</span>${r.program ? `<span class="badge op-badge">${OB.esc(r.program)}</span>` : ''}${r.requestedModel ? `<span class="badge text-bg-warning" title="${OB.esc(r.requestedModel + (r.requestedProgram ? ' · ' + r.requestedProgram : ''))}">${OB.t('substitute model')}</span>` : ''}
       ${OB.jobBadge(r.status)} ${SEVS.filter((s) => sev[s]).map((s) => `<span class="sev-pill sev-${s}" title="${s}">${sev[s]}</span>`).join(' ')}
-      <span class="ms-auto small text-body-secondary">${r.mode === 'advise' || (r.mode === 'audit' && !r.verify) ? '' : `${OB.fmt(r.requests)}/${OB.fmt(r.maxRequests)} ${OB.t('req')} · `}${OB.dur(r.startedAt, r.finishedAt)}${u ? ` · ${OB.fmt(u.inputTokens + u.outputTokens)} ${OB.t('tokens')}${u.costUsd ? ` · $${u.costUsd.toFixed(2)}` : ''}` : ''}</span>
-      ${active ? `<button class="btn btn-sm btn-outline-danger" data-cancel="1">${OB.t('Stop')}</button>` : ''}`);
+      <span class="ms-auto d-flex align-items-center gap-2"><span class="small text-body-secondary">${r.mode === 'advise' || (r.mode === 'audit' && !r.verify) ? '' : `${OB.fmt(r.requests)}/${OB.fmt(r.maxRequests)} ${OB.t('req')} · `}${OB.dur(r.startedAt, r.finishedAt)}${u ? ` · ${OB.fmt(u.inputTokens + u.outputTokens)} ${OB.t('tokens')}${u.costUsd ? ` · <span title="${OB.t('What the same usage would cost through the API. With a subscription it is not billed.')}">${OB.t('{c} at API rates').replace('{c}', '$' + u.costUsd.toFixed(2))}</span>` : ''}` : ''}</span>
+      ${active ? `<button class="btn btn-sm btn-outline-danger" data-cancel="1">${OB.t('Stop')}</button>` : OB.deleteButton(r.id)}</span>`);
     part(el, 'note', (r.error ? `<div class="alert alert-danger py-2 small mb-2">${OB.esc(r.error)}</div>` : '')
       + (r.limitReached ? `<div class="alert alert-warning py-1 px-2 small mb-2">${r.limitReached === 'time' ? OB.t('Stopped at the time limit; findings so far are kept.') : OB.t('The request budget was used up.')}</div>` : '')
       + (r.goal ? `<div class="small text-body-secondary mb-2">${OB.esc(r.goal)}</div>` : ''));
     part(el, 'plan', r.plan.length ? `<div class="form-label">${OB.t('Plan')}</div><ul class="ai-plan">${r.plan.map((s) => `<li class="${OB.esc(s.status)}"><span>${PLAN_ICON[s.status] || '○'}</span>${OB.esc(s.title)}</li>`).join('')}</ul>` : '');
     part(el, 'units', r.mode !== 'audit' ? '' : `<div class="d-flex justify-content-between small"><span>${OB.t('{a} of {b} code units audited').replace('{a}', OB.fmt(r.unitsDone)).replace('{b}', OB.fmt(r.unitsTotal))}</span>
         <a href="#/code">${OB.t('{n} saved vulnerability(ies)').replace('{n}', OB.fmt(r.issueIds.length))}</a></div>
-      <div class="progress my-1" style="height:6px"><div class="progress-bar" style="width:${r.unitsTotal ? 100 * r.unitsDone / r.unitsTotal : 0}%"></div></div>`);
+      <div class="progress my-1" style="height:6px"><div class="progress-bar" style="width:${r.unitsTotal ? 100 * r.unitsDone / r.unitsTotal : 0}%"></div></div>${issuesTable((units ? units.issues : []).filter((i) => r.issueIds.includes(i.id)))}`);
     part(el, 'advice', r.mode === 'advise' && r.status === 'done' && !r.suggestions.length ? `<div class="alert alert-warning py-2 small my-2">${OB.t('The model gave no recommendation. The summary below says why.')}</div>` : r.suggestions.length ? `<div class="form-label mt-2">${OB.t('Recommended tests')} (${r.suggestions.length})</div>${OB.suggestionsHtml(r.suggestions, (id) => {
       const e = picker && picker.items().find((x) => x.id === id);
       return e ? `${OB.esc(e.method)} ${OB.pathLabel(e)}` : '';
@@ -247,6 +253,12 @@
         <td class="ellip mono small" title="${OB.esc(f.url || '')}">${f.method ? OB.esc(f.method) + ' ' : ''}${OB.esc(f.url || '')}</td></tr>`).join('')}</tbody></table>` : '');
     part(el, 'summary', r.summary && !active ? `<div class="form-label mt-2">${OB.t('Summary')}</div><div class="ai-summary">${markdown(r.summary)}</div>` : '');
   }
+
+  /** What a code audit saved, with the line; the code opens with the place marked. */
+  const issuesTable = (l) => (l.length ? `<table class="table table-sm table-hover table-clickable" style="table-layout:fixed"><thead><tr><th style="width:78px">${OB.t('Severity')}</th><th>${OB.t('Vulnerability')}</th>
+      <th style="width:36%">${OB.t('Detected line')}</th></tr></thead><tbody>${l.sort((a, b) => SEVS.indexOf(a.severity) - SEVS.indexOf(b.severity)).map((i) => `<tr data-issue="${OB.esc(i.id)}"><td>${OB.sevBadge(i.severity)}</td>
+        <td class="ellip" title="${OB.esc(i.title)}">${OB.esc(i.title)}${i.status === 'verified' ? ` <span class="badge text-bg-danger">${OB.t('Verified')}</span>` : ''}</td>
+        <td class="ellip mono small" title="${OB.esc(i.file)}:${i.line}">${OB.esc(i.file.replace(/^.*\/(?=[^/])/, ''))}:${i.line}</td></tr>`).join('')}</tbody></table>` : '');
 
   function events(el, ui, list) {
     const box = el.querySelector('[data-p="events"]');
@@ -260,27 +272,29 @@
     if (follow) box.scrollTop = box.scrollHeight;
   }
 
-  async function refresh() {
+  // cards are added between requests, so two runs at a time would add them twice
+  const refresh = OB.single(async () => {
     if (!root) return;
-    const [list, w, v] = await Promise.all([OB.api('/api/ai/runs'), OB.api('/api/ai/watcher'), OB.api('/api/code/version')]);
+    const [list, w, v] = await Promise.all([history.load(), OB.api('/api/ai/watcher'), OB.api('/api/code/version')]);
     if (!root) return;
     if (!watch || w.on !== watch.on || w.error !== watch.error || w.runsLastHour !== watch.runsLastHour) { watch = w; renderWatch(); }
     if (!units || units.seen !== v.code + '|' + v.audits) {
       const a = await OB.api('/api/code/audit');
       if (!root) return;
-      units = { total: a.total, audited: a.audited, seen: v.code + '|' + v.audits };
+      units = { total: a.total, audited: a.audited, issues: a.issues, seen: v.code + '|' + v.audits };
       codeFolder = !!v.folder;
       updateRun();
     }
     const box = OB.$(root, '#ai-runs');
     if (!list.length) { box.innerHTML = OB.empty(OB.t('Choose targets and a model, then start. The plan, every tool call and the proven findings appear here.')); return; }
-    if (box.querySelector('.empty')) box.innerHTML = '';
+    if (box.querySelector(':scope > .empty')) box.innerHTML = '';
     const ids = new Set(list.map((r) => r.id));
     OB.$$(box, '[data-run]').forEach((c) => { if (!ids.has(c.dataset.run)) c.remove(); });
     let prev = null;
     for (const r of list) {
       let el = box.querySelector(`[data-run="${r.id}"]`);
       const ui = runUi[r.id] = runUi[r.id] || { open: new Set(), collapsed: list.indexOf(r) > 0 };
+      if (r.id === history.focus) { ui.collapsed = false; if (el) el.classList.remove('collapsed'); }
       if (!el) {
         ui.seq = 0;
         ui.events = new Map();
@@ -296,7 +310,8 @@
       }
       prev = el;
     }
-  }
+    history.done(box, refresh);
+  });
 
   // ------------------------------------------------------------------ view
 
@@ -320,6 +335,7 @@
       form.scope = state.ids && state.ids.length ? 'pick' : form.scope;
       form.mode = state.mode || (state.ids && state.ids.length ? 'test' : form.mode);
       units = null; watch = null;
+      history = OB.history('/api/ai/runs', state.result, 'data-run');
       const modeTab = (k, title, sub) => `<button type="button" data-mode="${k}"><b>${OB.t(title)}</b><small>${OB.t(sub)}</small></button>`;
       const toggle = (id, label, on) => `<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="${id}" ${on ? 'checked' : ''}><label class="form-check-label" for="${id}">${OB.t(label)}</label></div>`;
       el.innerHTML = `
@@ -395,7 +411,7 @@
       });
       box.addEventListener('input', (ev) => { if (ev.target.id === 'ai-custom') { form.model[form.provider] = ev.target.value.trim(); updateRun(); } });
       OB.$(el, '#ai-run').addEventListener('click', run);
-      OB.$(el, '#ai-clear').addEventListener('click', async () => { try { await OB.post('/api/ai/clear'); refresh(); } catch (e) { OB.fail(e); } });
+      OB.$(el, '#ai-clear').addEventListener('click', async () => { if (await OB.deleteFinished('/api/ai/clear')) refresh(); });
       try {
         settings = await OB.api('/api/settings');
         if (!root) return;

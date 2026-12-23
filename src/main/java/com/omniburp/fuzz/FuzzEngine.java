@@ -9,6 +9,7 @@ import com.omniburp.model.ParamLocation;
 import com.omniburp.net.HttpSender;
 import com.omniburp.net.RawRequest;
 import com.omniburp.net.RawResponse;
+import com.omniburp.project.ResultStore;
 import com.omniburp.scan.Probes;
 import com.omniburp.scan.ScanContext;
 import com.omniburp.settings.AppSettings;
@@ -17,6 +18,9 @@ import com.omniburp.tools.Toolchain;
 import com.omniburp.util.Json;
 import com.omniburp.util.Text;
 
+import java.io.BufferedOutputStream;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -37,7 +41,11 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Fuzzing orchestrator. Builds raw request templates from captured traffic, writes payload lists,
@@ -46,7 +54,6 @@ import java.util.stream.Stream;
  */
 public class FuzzEngine {
     public static final String RESULT_SPLIT = "---- ↑ Request ---- Response ↓ ----";
-    private static final int MAX_JOBS = 40;
     private static final long MAX_TOTAL = 1_000_000;
     /** The native engine keeps every response for analysis, so it is meant for focused runs. */
     private static final int MAX_NATIVE = 20_000;
@@ -54,11 +61,15 @@ public class FuzzEngine {
     private final ApiRepository repo;
     private final AppSettings settings;
     private final Toolchain toolchain;
-    private final Map<String, FuzzJob> jobs = Collections.synchronizedMap(new LinkedHashMap<>());
+    /** The jobs of the open project. */
+    public final ResultStore<FuzzJob> store;
+    private final Consumer<String> log;
     private final HttpSender sender;
     private final ExecutorService pool;
 
-    public FuzzEngine(ApiRepository repo, AppSettings settings, Toolchain toolchain, HttpSender sender) {
+    public FuzzEngine(ApiRepository repo, AppSettings settings, Toolchain toolchain, HttpSender sender, Consumer<String> log) {
+        this.log = log;
+        this.store = new ResultStore<>("fuzz", FuzzJob.KIND, log);
         this.sender = sender;
         this.repo = repo;
         this.settings = settings;
@@ -130,7 +141,8 @@ public class FuzzEngine {
                 job.status = "failed";
                 job.error = "None of the selected insertion points exist on this endpoint";
                 job.finishedAt = System.currentTimeMillis();
-                put(job);
+                store.add(job);
+                store.finish(job);
                 created.add(job);
                 continue;
             }
@@ -147,12 +159,13 @@ public class FuzzEngine {
                 job.error = job.total == 0 ? "No payload applies to the selected insertion points" : "Job would send " + job.total + " requests (limit " + limit + "); reduce payloads or points"
                         + (ffuf.isEmpty() && !ep.webSocket() && !perPoint ? ", or install ffuf from Settings (go install " + Toolchain.FFUF_MODULE + ")" : "");
                 job.finishedAt = System.currentTimeMillis();
-                put(job);
+                store.add(job);
+                store.finish(job);
                 created.add(job);
                 continue;
             }
             job.templatePreview = InsertionPoints.render(InsertionPoints.baseRequest(ep), pts, p -> InsertionPoints.PREVIEW_MARKER, null);
-            put(job);
+            store.add(job);
             created.add(job);
             int threads = req.threads != null ? req.threads : settings.get().threads;
             int rate = req.rate != null ? req.rate : settings.get().rate;
@@ -167,21 +180,60 @@ public class FuzzEngine {
         return created;
     }
 
-    private void put(FuzzJob job) {
-        synchronized (jobs) {
-            jobs.put(job.id, job);
-            while (jobs.size() > MAX_JOBS) {
-                String victim = null;
-                for (var e : jobs.entrySet()) {
-                    if (e.getValue().finished()) {
-                        victim = e.getKey();
-                        break;
-                    }
-                }
-                if (victim == null) break;
-                FuzzJob removed = jobs.remove(victim);
-                deleteDir(removed.workDir);
+    /** Saves a job with its exchanges once nothing about it changes any more. */
+    private void finish(FuzzJob job) {
+        if (store.saves() && job.workDir != null) {
+            try {
+                Path zip = pack(job);
+                if (zip != null) store.attach(job.id, ".zip", zip);
+                deleteDir(job.workDir);
+                job.workDir = null;
+            } catch (IOException e) {
+                log.accept("The responses of " + job.id + " could not be saved: " + e.getMessage());
             }
+        }
+        store.finish(job);
+    }
+
+    /** One archive instead of thousands of small files, holding the exchange of every result. */
+    private static Path pack(FuzzJob job) throws IOException {
+        Map<String, Path> files = new LinkedHashMap<>();
+        Set<String> wanted = new HashSet<>();
+        synchronized (job) {
+            for (FuzzJob.Result r : job.results) if (!Text.blank(r.resultFile)) wanted.add(r.resultFile);
+        }
+        try (Stream<Path> dirs = Files.list(job.workDir)) {
+            for (Path d : dirs.filter(Files::isDirectory).toList()) {
+                try (Stream<Path> l = Files.list(d)) {
+                    l.filter(f -> wanted.contains(f.getFileName().toString())).forEach(f -> files.putIfAbsent(f.getFileName().toString(), f));
+                }
+            }
+        }
+        if (files.isEmpty()) return null;
+        Path zip = job.workDir.resolve("responses.zip");
+        // not Files.newOutputStream: a cancelled job's thread is interrupted, which would close it
+        try (ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(zip.toFile()), 1 << 16))) {
+            for (var e : files.entrySet()) {
+                out.putNextEntry(new ZipEntry(e.getKey()));
+                try (var in = new FileInputStream(e.getValue().toFile())) {
+                    in.transferTo(out);
+                }
+                out.closeEntry();
+            }
+        }
+        return zip;
+    }
+
+    /** The exchange of a saved result. */
+    private String unpack(String jobId, String name) {
+        Path zip = store.attached(jobId, ".zip");
+        if (zip == null || Text.blank(name) || !Files.isRegularFile(zip)) return null;
+        try (ZipFile z = new ZipFile(zip.toFile())) {
+            ZipEntry e = z.getEntry(name);
+            return e == null ? null : new String(z.getInputStream(e).readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            log.accept("The responses of " + jobId + " could not be read: " + e.getMessage());
+            return null;
         }
     }
 
@@ -189,6 +241,7 @@ public class FuzzEngine {
                      Path ffuf, int threads, int rate) {
         if (job.cancelled) {
             job.status = "cancelled";
+            finish(job);
             return;
         }
         job.status = "running";
@@ -240,6 +293,7 @@ public class FuzzEngine {
         } finally {
             job.finishedAt = System.currentTimeMillis();
             job.process = null;
+            finish(job);
         }
     }
 
@@ -288,6 +342,7 @@ public class FuzzEngine {
                            List<String> payloads, MatchRules rules, boolean encode, int threads, int rate) {
         if (job.cancelled) {
             job.status = "cancelled";
+            finish(job);
             return;
         }
         job.status = "running";
@@ -368,6 +423,7 @@ public class FuzzEngine {
         } finally {
             if (workers != null) workers.shutdownNow();
             job.finishedAt = System.currentTimeMillis();
+            finish(job);
         }
     }
 
@@ -617,34 +673,32 @@ public class FuzzEngine {
 
     // ------------------------------------------------------------------ queries
 
-    public List<FuzzJob> list() {
-        synchronized (jobs) {
-            List<FuzzJob> l = new ArrayList<>(jobs.values());
-            l.sort(Comparator.comparingLong((FuzzJob j) -> j.createdAt).reversed());
-            return l;
-        }
-    }
-
-    public ArrayNode summaries() {
-        ArrayNode a = Json.arr();
-        for (FuzzJob j : list()) a.add(j.summary());
-        return a;
+    /** Newest first; {@code limit} 0 returns all. */
+    public ArrayNode summaries(int limit) {
+        return Json.arr().addAll(store.summaries(limit));
     }
 
     public FuzzJob get(String id) {
-        return jobs.get(id);
+        return store.get(id);
+    }
+
+    /** Requests a job has sent; 0 when it is not a fuzz job. */
+    public long sent(String id) {
+        ObjectNode s = store.summary(id);
+        return s == null ? 0 : s.path("sent").asLong();
     }
 
     /** Request/response for one result, read from ffuf's output directory. */
     public ObjectNode detail(String jobId, int idx) {
-        FuzzJob job = jobs.get(jobId);
+        FuzzJob job = store.get(jobId);
         if (job == null) throw new IllegalArgumentException("Unknown job");
         FuzzJob.Result r = job.result(idx);
         if (r == null) throw new IllegalArgumentException("Unknown result");
         ObjectNode o = (ObjectNode) Json.valueToTree(r);
         String all = null;
-        if (job.workDir != null) {
-            try (Stream<Path> dirs = Files.list(job.workDir)) {
+        Path work = job.workDir;
+        if (work != null) {
+            try (Stream<Path> dirs = Files.list(work)) {
                 for (Path d : dirs.filter(Files::isDirectory).toList()) {
                     all = readResultFile(d, r.resultFile);
                     if (all != null) break;
@@ -653,6 +707,7 @@ public class FuzzEngine {
                 // work dir gone
             }
         }
+        if (all == null) all = unpack(jobId, r.resultFile);
         if (all != null) {
             int i = all.indexOf(RESULT_SPLIT);
             o.put("request", i >= 0 ? all.substring(0, i).strip() : "");
@@ -667,34 +722,26 @@ public class FuzzEngine {
     }
 
     public boolean cancel(String id) {
-        FuzzJob j = jobs.get(id);
-        if (j == null) return false;
-        j.cancelled = true;
-        Procs.kill(j.process);
-        if (j.status.equals("queued")) j.status = "cancelled";
-        return true;
-    }
-
-    public void clearFinished() {
-        synchronized (jobs) {
-            var it = jobs.values().iterator();
-            while (it.hasNext()) {
-                FuzzJob j = it.next();
-                if (j.finished()) {
-                    deleteDir(j.workDir);
-                    it.remove();
-                }
-            }
+        for (FuzzJob j : store.live()) {
+            if (!j.id.equals(id)) continue;
+            j.cancelled = true;
+            Procs.kill(j.process);
+            if (j.status.equals("queued")) j.status = "cancelled";
+            return true;
         }
+        return false;
     }
 
     public void shutdown() {
-        for (FuzzJob j : list()) {
+        List<FuzzJob> running = store.live();
+        for (FuzzJob j : running) {
             j.cancelled = true;
             Procs.kill(j.process);
         }
         pool.shutdownNow();
-        for (FuzzJob j : list()) deleteDir(j.workDir);
+        ResultStore.await(pool);
+        store.close();
+        for (FuzzJob j : store.saves() ? running : store.list()) deleteDir(j.workDir);
     }
 
     private static void deleteDir(Path dir) {

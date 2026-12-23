@@ -7,6 +7,7 @@ import com.omniburp.OmniBurpCore;
 import com.omniburp.code.CodeBase;
 import com.omniburp.code.CodeFile;
 import com.omniburp.code.CodeHit;
+import com.omniburp.code.CodeView;
 import com.omniburp.code.RouteProbe;
 import com.omniburp.code.Sast;
 import com.omniburp.code.Secrets;
@@ -183,13 +184,16 @@ final class AuditTools {
     }
 
     /** What the operator sees next to a finding or recommendation that rests on code. */
-    ObjectNode excerpt(AiRun run, String ref) {
+    ObjectNode excerpt(AiRun run, String ref, String title, String severity) {
         String[] p = ref.trim().split(":");
         if (p.length < 2 || !p[1].matches("\\d{1,8}")) throw new IllegalArgumentException("code_ref must be file_id:line");
         CodeFile f = file(run, p[0]);
         int line = Integer.parseInt(p[1]), col = p.length > 2 && p[2].matches("\\d{1,8}") ? Integer.parseInt(p[2]) : 1;
         if (line < 1 || line > f.lines) throw new IllegalArgumentException("code_ref: " + f.name + " has only " + f.lines + " lines");
-        return Json.obj().put("code_file", f.name).put("code_line", line).put("code_ref", f.id + ":" + line).put("code", Secrets.mask(f.read(Math.max(1, line - (col > 1 ? 0 : 3)), Math.max(1, col - 200), 9, 1600)));
+        int[] at = CodeView.range(f, line, col);
+        ObjectNode o = Json.obj().put("code_file", f.name).put("code_line", line).put("code_ref", f.id + ":" + line + (col > 1 ? ":" + col : ""));
+        o.set("code_view", CodeView.snapshot(f, at[0], at[1], title, severity));
+        return o.put("code", Secrets.mask(f.read(Math.max(1, line - (col > 1 ? 0 : 3)), Math.max(1, col - 200), 9, 1600)));
     }
 
     // ------------------------------------------------------------------ from code to live routes
@@ -312,7 +316,7 @@ final class AuditTools {
             for (String v : AiTools.strings(f.getValue())) if (vs.size() < 60) vs.add(run.redactor.reveal(e.origin, Text.truncate(v, 4000)));
             if (!vs.isEmpty() && s.payloads.size() < 12) s.payloads.put(f.getKey(), List.copyOf(vs));
         }
-        if (args.path("code_ref").isTextual() && !args.path("code_ref").asText().isBlank()) s.code = excerpt(run, args.path("code_ref").asText());
+        if (args.path("code_ref").isTextual() && !args.path("code_ref").asText().isBlank()) s.code = excerpt(run, args.path("code_ref").asText(), s.title, s.priority);
         run.suggest(s);
         return Json.obj().put("id", s.id).put("ok", true);
     }

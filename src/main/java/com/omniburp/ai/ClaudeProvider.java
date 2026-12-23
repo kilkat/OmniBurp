@@ -81,10 +81,18 @@ public final class ClaudeProvider implements AiProvider {
     }
 
     @Override
-    public Boolean signedIn(Path bin) {
+    public Account account(Path bin) {
         String s = Procs.run(List.of(bin.toString(), "auth", "status", "--json"), null, this::environment, 20).output();
-        JsonNode n = Json.tryTree(s.substring(Math.max(0, s.indexOf('{'))));
-        return n != null && n.has("loggedIn") ? n.path("loggedIn").asBoolean() : null;
+        return account(Json.tryTree(s.substring(Math.max(0, s.indexOf('{')))));
+    }
+
+    /** A key in the environment beats the subscription in headless runs, and the CLI's status already takes that into account. */
+    static Account account(JsonNode n) {
+        if (n == null || !n.has("loggedIn")) return new Account(null, null, null);
+        if (!n.path("loggedIn").asBoolean()) return new Account(false, null, null);
+        String method = n.path("authMethod").asText(""), plan = n.path("subscriptionType").asText("");
+        if (n.hasNonNull("apiKeySource") || method.startsWith("api_key") || !n.path("apiProvider").asText("firstParty").equals("firstParty")) return new Account(true, "api", null);
+        return new Account(true, plan.isEmpty() ? null : "plan", plan.isEmpty() ? null : plan);
     }
 
     @Override

@@ -6,6 +6,8 @@
   let pointsByEndpoint = {};       // endpointId -> [insertion points]
   let chosenPoints = new Set();
   let allCollapsed = false;
+  let history = null;
+  const opened = Date.now();       // results of earlier sessions start collapsed
   const jobState = {};             // jobId -> { all: bool, q: string, collapsed: bool }
 
   function payloadSpec() {
@@ -79,7 +81,7 @@
     try {
       const r = await OB.post('/api/endpoints/' + encodeURIComponent(ids[0]) + '/preview', { points: Array.from(chosenPoints) });
       pre.innerHTML = OB.esc(r.template).split('${fuzz}').join('<mark class="fz">${fuzz}</mark>');
-    } catch (e) { pre.textContent = e.message; }
+    } catch (e) { pre.textContent = OB.tx(e.message); }
     // The attack mode stays selectable with a single point; the backend runs 0–1 points as sniper
     // regardless, so there is no reason to lock the control (previously it was disabled < 2 points).
     const n = chosenPoints.size;
@@ -101,8 +103,8 @@
         return;
       }
       const r = await OB.post('/api/payloads/preview', payloadSpec());
-      OB.$(root, '#fz-pcount').innerHTML = `<span class="badge text-bg-success">${OB.fmt(r.count)} payloads</span> <span class="mono small text-body-secondary">${OB.esc(r.sample.slice(0, 12).join(', '))}${r.count > 12 ? ', …' : ''}</span>`;
-    } catch (e) { OB.$(root, '#fz-pcount').innerHTML = `<span class="text-danger small">${OB.esc(e.message)}</span>`; }
+      OB.$(root, '#fz-pcount').innerHTML = `<span class="badge text-bg-success">${OB.t('{n} payloads').replace('{n}', OB.fmt(r.count))}</span> <span class="mono small text-body-secondary">${OB.esc(r.sample.slice(0, 12).join(', '))}${r.count > 12 ? ', …' : ''}</span>`;
+    } catch (e) { OB.$(root, '#fz-pcount').innerHTML = `<span class="text-danger small">${OB.esc(OB.tx(e.message))}</span>`; }
   }
 
   async function run() {
@@ -141,29 +143,29 @@
           : keys.map((k) => `<td class="mono ellip" style="max-width:220px" title="${OB.esc(pv[k])}">${OB.esc(pv[k])}</td>`).join('');
         return `<tr data-idx="${r.idx}" class="${r.matched ? '' : 'opacity-50'}">${cells}<td>${OB.statusBadge(r.status)}</td><td class="mono">${r.length}</td>
           <td class="mono">${r.words}</td><td class="mono">${r.lines}</td><td class="mono">${r.durationMs}</td>
-          <td title="${OB.esc(r.evidence || '')}">${(r.signals || []).map((t) => `<span class="badge ${r.score >= 60 ? 'text-bg-danger' : r.score >= 25 ? 'text-bg-warning' : 'text-bg-secondary'}">${OB.esc(t)}</span>`).join(' ')} ${(r.tags || []).filter((t) => !(r.signals || []).includes(t)).map((t) => `<span class="badge ${t === 'cross-session' ? 'text-bg-danger' : 'text-bg-secondary'}">${OB.esc(t)}</span>`).join(' ')}</td></tr>`;
-      }).join('')}</tbody></table>${job.truncated ? `<div class="small text-body-secondary p-2">Showing first ${items.length} of ${job.eligible} — refine with search.</div>` : ''}`;
+          <td title="${OB.esc(OB.tx(r.evidence || ''))}">${(r.signals || []).map((t) => `<span class="badge ${r.score >= 60 ? 'text-bg-danger' : r.score >= 25 ? 'text-bg-warning' : 'text-bg-secondary'}">${OB.esc(OB.tx(t))}</span>`).join(' ')} ${(r.tags || []).filter((t) => !(r.signals || []).includes(t)).map((t) => `<span class="badge ${t === 'cross-session' ? 'text-bg-danger' : 'text-bg-secondary'}">${OB.esc(OB.tx(t))}</span>`).join(' ')}</td></tr>`;
+      }).join('')}</tbody></table>${job.truncated ? `<div class="small text-body-secondary p-2">${OB.t('Showing the first {a} of {b}; narrow the search to see the rest.').replace('{a}', items.length).replace('{b}', job.eligible)}</div>` : ''}`;
   }
 
   function jobCard(job) {
-    const st = jobState[job.id] || (jobState[job.id] = { all: false, q: '', collapsed: false });
+    const st = jobState[job.id];
     const pct = job.total ? Math.min(100, Math.round((job.sent / job.total) * 100)) : 0;
     const el = OB.el(`<div class="card job-card ${st.collapsed ? 'collapsed' : ''}" data-job="${job.id}">
       <div class="card-header d-flex align-items-center gap-2 flex-wrap">
         <span class="job-caret">▾</span>
         ${OB.methodBadge(job.method)} <span class="mono ellipsis" style="max-width:42%" title="${OB.esc(job.host + job.path)}">${OB.esc(job.host)}<span class="text-body-secondary">${OB.esc(job.path)}</span></span>
-        <span class="badge text-bg-dark">${OB.esc(job.mode)}</span> ${OB.jobBadge(job.status)}
+        <span class="badge text-bg-dark">${OB.esc(OB.t(job.mode))}</span> ${OB.jobBadge(job.status)}
         ${job.engine === 'native' ? `<span class="badge text-bg-dark">${OB.t('built-in engine')}</span>` : ''}
-        <span class="ms-auto small text-body-secondary">${OB.t('sent')} <b>${OB.fmt(job.sent)}</b>/${OB.fmt(job.total)} · ${OB.t('matched')} <b class="text-success">${OB.fmt(job.matched)}</b> · ${OB.dur(job.startedAt, job.finishedAt)}</span>
-        ${job.status === 'running' || job.status === 'queued' ? `<button class="btn btn-sm btn-outline-danger" data-a="cancel">${OB.t('Cancel')}</button>` : ''}
+        <span class="ms-auto d-flex align-items-center gap-2"><span class="small text-body-secondary">${OB.t('sent')} <b>${OB.fmt(job.sent)}</b>/${OB.fmt(job.total)} · ${OB.t('matched')} <b class="text-success">${OB.fmt(job.matched)}</b> · ${OB.dur(job.startedAt, job.finishedAt)}</span>
+        ${job.status === 'running' || job.status === 'queued' ? `<button class="btn btn-sm btn-outline-danger" data-a="cancel">${OB.t('Cancel')}</button>` : OB.deleteButton(job.id)}</span>
       </div>
       <div class="card-body p-2">
         ${job.status === 'running' ? `<div class="progress mb-2"><div class="progress-bar bg-warning" style="width:${pct}%"></div></div>` : ''}
-        ${job.error ? `<div class="alert alert-danger py-2 small mb-2">${OB.esc(job.error)}</div>` : ''}
-        ${(job.warnings || []).map((w) => `<div class="alert alert-warning py-1 px-2 small mb-2">${OB.esc(w)}</div>`).join('')}
+        ${job.error ? `<div class="alert alert-danger py-2 small mb-2">${OB.esc(OB.tx(job.error))}</div>` : ''}
+        ${(job.warnings || []).map((w) => `<div class="alert alert-warning py-1 px-2 small mb-2">${OB.esc(OB.tx(w))}</div>`).join('')}
         <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
           <div>${Object.entries(job.statusCounts || {}).map(([k, v]) => `<span class="chip">${k} × ${v}</span>`).join('')}</div>
-          <span class="small text-body-secondary">points: ${OB.esc((job.points || []).join(', '))} · ${OB.fmt(job.payloadCount)} payloads</span>
+          <span class="small text-body-secondary">${OB.t('points')}: ${OB.esc((job.points || []).join(', '))} · ${OB.t('{n} payloads').replace('{n}', OB.fmt(job.payloadCount))}</span>
           <div class="ms-auto d-flex gap-2 align-items-center">
             <input class="form-control form-control-sm" style="width:170px" placeholder="${OB.t('Search results')}" data-a="q" value="${OB.esc(st.q)}">
             <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" data-a="all" ${st.all ? 'checked' : ''}><label class="small">${OB.t('Show all')}</label></div>
@@ -176,11 +178,13 @@
       if (ev.target.closest('button, input, a, select, label')) return;
       st.collapsed = !st.collapsed;
       el.classList.toggle('collapsed', st.collapsed);
+      if (!st.collapsed) loadResults(el, job.id);
     });
     el.addEventListener('click', async (ev) => {
       const a = ev.target.closest('[data-a]');
       const tr = ev.target.closest('tr[data-idx]');
       if (tr) return showResult(job.id, tr.dataset.idx);
+      if (ev.target.closest('[data-delete]')) { if (await OB.deleteResult('/api/fuzz/jobs/' + job.id)) refreshJobs(); return; }
       if (!a) return;
       if (a.dataset.a === 'cancel') { try { await OB.post(`/api/fuzz/jobs/${job.id}/cancel`); refreshJobs(); } catch (e) { OB.fail(e); } }
       if (a.dataset.a === 'cmd') {
@@ -210,22 +214,26 @@
   async function showResult(jobId, idx) {
     try {
       const r = await OB.api(`/api/fuzz/jobs/${jobId}/results/${idx}`);
-      OB.modal(`Result #${idx} · ${r.status} · ${Object.values(r.payload || {}).join(' / ')}`,
-        `${r.evidence ? `<div class="alert alert-warning py-2 small mb-2"><b>${OB.esc((r.signals || []).join(', '))}</b> — ${OB.esc(r.evidence)}</div>` : ''}${(r.tags || []).length ? `<div class="mb-2">${r.tags.map((t) => `<span class="badge text-bg-danger">${OB.esc(t)}</span>`).join(' ')}</div>` : ''}${OB.reqResp(r.request, r.response)}`);
+      OB.modal(`${OB.t('Result')} #${idx} · ${r.status} · ${Object.values(r.payload || {}).join(' / ')}`,
+        `${r.evidence ? `<div class="alert alert-warning py-2 small mb-2"><b>${OB.esc((r.signals || []).map(OB.tx).join(', '))}</b> — ${OB.esc(OB.tx(r.evidence))}</div>` : ''}${(r.tags || []).length ? `<div class="mb-2">${r.tags.map((t) => `<span class="badge text-bg-danger">${OB.esc(OB.tx(t))}</span>`).join(' ')}</div>` : ''}${OB.reqResp(r.request, r.response)}`);
     } catch (e) { OB.fail(e); }
   }
 
   const sigs = {};
-  async function refreshJobs() {
+  // cards are added between requests, so two runs at a time would add them twice
+  const refreshJobs = OB.single(async () => {
     if (!root) return;
-    const jobs = await OB.api('/api/fuzz/jobs');
+    const jobs = await history.load();
+    if (!root) return;
     const box = OB.$(root, '#fz-jobs');
     if (!jobs.length) { box.innerHTML = OB.empty(OB.t('No fuzzing jobs yet. Configure the left side and press Run Exploit.')); return; }
-    if (box.querySelector('.empty')) box.innerHTML = '';
+    if (box.querySelector(':scope > .empty')) box.innerHTML = '';
     const present = new Set(jobs.map((j) => j.id));
     OB.$$(box, '[data-job]').forEach((c) => { if (!present.has(c.dataset.job)) c.remove(); });
     let prev = null;
     for (const j of jobs) {
+      const st = jobState[j.id] = jobState[j.id] || { all: false, q: '', collapsed: j !== jobs[0] && !!j.finishedAt && j.finishedAt < opened };
+      if (j.id === history.focus) st.collapsed = false;
       const sig = [j.status, j.sent, j.matched, j.results, (j.warnings || []).length, j.error].join('|');
       let card = box.querySelector(`[data-job="${j.id}"]`);
       if (!card || sigs[j.id] !== sig) {
@@ -237,11 +245,12 @@
         } else if (prev) prev.after(fresh); else box.prepend(fresh);
         card = fresh;
         sigs[j.id] = sig;
-        loadResults(card, j.id);
+        if (!st.collapsed) loadResults(card, j.id);
       }
       prev = card;
     }
-  }
+    history.done(box, refreshJobs);
+  });
 
   OB.register('fuzzer', {
     title: 'Fuzzer',
@@ -250,6 +259,7 @@
       pointsByEndpoint = {};
       chosenPoints = new Set();
       allCollapsed = false;
+      history = OB.history('/api/fuzz/jobs', state.result, 'data-job');
       Object.keys(sigs).forEach((k) => delete sigs[k]);
       el.innerHTML = `
         <div class="ob-page-head"><div><h1>${OB.t('Fuzzer')}</h1><div class="sub">${OB.t('Parameter / IDOR fuzzing with ffuf, routed through Burp. Jobs run in parallel.')}</div></div>
@@ -277,7 +287,7 @@
                 <textarea class="form-control mono" rows="3" id="fz-expr">range(1000,1050)
 format("user%03d", range(1,20))
 list(admin,root,"a,b")</textarea>
-                <div class="small text-body-secondary mt-1">range(a,b[,step]) · list(…) · format("fmt", expr) · wordlist(ids)</div></div>
+                <div class="small text-body-secondary mt-1">${OB.t('range(a,b[,step]) · list(…) · format("fmt", expr) · wordlist(ids)')}</div></div>
               <div id="fz-p-SMART" hidden><div class="small text-body-secondary mb-2">${OB.t('Payloads are chosen per insertion point from its name, value and type, encoded for their position, and every response is compared with the original one. Tick sets to override the choice.')}</div>
                 <div id="fz-sets"></div></div>
               <div class="d-flex align-items-center gap-2 mt-2"><button class="btn btn-sm btn-outline-secondary text-nowrap" id="fz-pprev">${OB.t('Preview payloads')}</button><div id="fz-pcount" class="ellipsis"></div></div>
@@ -328,27 +338,28 @@ list(admin,root,"a,b")</textarea>
       });
       OB.$(el, '#fz-pprev').addEventListener('click', previewPayloads);
       OB.$(el, '#fz-run').addEventListener('click', run);
-      OB.$(el, '#fz-clear').addEventListener('click', async () => { await OB.post('/api/fuzz/jobs/clear'); OB.$(el, '#fz-jobs').innerHTML = ''; refreshJobs(); });
+      OB.$(el, '#fz-clear').addEventListener('click', async () => { if (await OB.deleteFinished('/api/fuzz/jobs/clear')) refreshJobs(); });
       OB.$(el, '#fz-collapse').addEventListener('click', () => {
         allCollapsed = !allCollapsed;
         OB.$$(root, '#fz-jobs .job-card').forEach((c) => {
           (jobState[c.dataset.job] = jobState[c.dataset.job] || { all: false, q: '', collapsed: false }).collapsed = allCollapsed;
           c.classList.toggle('collapsed', allCollapsed);
+          if (!allCollapsed) loadResults(c, c.dataset.job);
         });
         OB.$(root, '#fz-collapse').textContent = allCollapsed ? OB.t('Expand all') : OB.t('Collapse all');
       });
       try {
         const [eps, wls, settings] = await Promise.all([OB.api('/api/endpoints'), OB.api('/api/fuzz/wordlists'), OB.api('/api/settings')]);
         const sets = await OB.api('/api/fuzz/smart/sets');
-        OB.$(el, '#fz-sets').innerHTML = sets.map((s) => `<div class="form-check form-check-inline" title="${OB.esc(s.description)}"><input class="form-check-input fz-set" type="checkbox" value="${OB.esc(s.id)}" id="fz-s-${OB.esc(s.id)}">
-          <label class="form-check-label small" for="fz-s-${OB.esc(s.id)}">${OB.esc(s.id)}</label></div>`).join('');
+        OB.$(el, '#fz-sets').innerHTML = sets.map((s) => `<div class="form-check"><input class="form-check-input fz-set" type="checkbox" value="${OB.esc(s.id)}" id="fz-s-${OB.esc(s.id)}">
+          <label class="form-check-label small" for="fz-s-${OB.esc(s.id)}"><span class="fw-semibold">${OB.esc(s.id)}</span> <span class="text-body-secondary">${OB.esc(OB.t(s.description))}</span></label></div>`).join('');
         picker.setItems(eps.items);
-        OB.$(el, '#fz-wls').innerHTML = wls.map((w, i) => `<div class="form-check form-check-inline" title="${OB.esc(w.description)}">
+        OB.$(el, '#fz-wls').innerHTML = wls.map((w, i) => `<div class="form-check">
           <input class="form-check-input fz-wl" type="checkbox" value="${OB.esc(w.name)}" id="fz-wl${i}" ${i === 0 ? 'checked' : ''}>
-          <label class="form-check-label small" for="fz-wl${i}">${OB.esc(w.name)} <span class="text-body-secondary">(${w.size})</span></label></div>`).join('');
+          <label class="form-check-label small" for="fz-wl${i}"><span class="fw-semibold">${OB.esc(w.name)}</span> <span class="text-body-secondary">(${w.size}) ${OB.esc(OB.t(w.description))}</span></label></div>`).join('');
         OB.$(el, '#fz-proxy').innerHTML = settings.proxyEnabled
-          ? `Routing via Burp <span class="mono">${OB.esc(settings.proxyHost)}:${settings.proxyPort}</span> · <a href="#/settings">Settings</a>`
-          : `<span class="text-warning">Proxy routing disabled</span> · <a href="#/settings">Settings</a>`;
+          ? `${OB.t('Routing via Burp')} <span class="mono">${OB.esc(settings.proxyHost)}:${settings.proxyPort}</span> · <a href="#/settings">${OB.t('Settings')}</a>`
+          : `<span class="text-warning">${OB.t('Proxy routing disabled')}</span> · <a href="#/settings">${OB.t('Settings')}</a>`;
         if (state.ids && state.ids.length) loadPoints(state.ids); else renderPoints([]);
       } catch (e) { OB.fail(e); }
       poll = OB.poller(refreshJobs, 1500);

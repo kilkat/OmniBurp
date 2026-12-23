@@ -195,6 +195,25 @@ class TrafficCollectorTest {
     }
 
     @Test
+    void onlyNewHistoryIsAddedToASavedProject() throws Exception {
+        include = "";
+        collector.refreshScope();
+        long now = System.currentTimeMillis();
+        for (long age : new long[]{60_000, 0}) {
+            HttpRequest req = request(HttpRequest.class, 0, "GET", "shop.test", age == 0 ? "/api/new" : "/api/old", "");
+            HttpResponse resp = response(HttpResponse.class, 0, req, 200, utf8("{}"), "Content-Type", "application/json");
+            history.add(mock(ProxyHttpRequestResponse.class, Map.of("finalRequest", a -> req, "hasResponse", a -> true, "response", a -> resp,
+                    "time", a -> java.time.Instant.ofEpochMilli(now - age).atZone(java.time.ZoneId.systemDefault()))));
+        }
+        collector.importSince(now - 60_000);
+        collector.drain();
+        assertEquals(List.of("/api/new"), repo.endpoints().stream().map(e -> e.path).toList(), "the older message was already in the project");
+        collector.requestImport(true);
+        collector.drain();
+        assertEquals(List.of("/api/new", "/api/old"), repo.endpoints().stream().map(e -> e.path).sorted().toList(), "asked for by the operator: all of it");
+    }
+
+    @Test
     void requestsWithoutAnAnswerAreCollected() throws Exception {
         TrafficCollector.pendingMs = -1;
         InterceptedRequest req = request(InterceptedRequest.class, 5, "GET", "shop.test", "/poll?since=3", "", "Accept", "text/event-stream");

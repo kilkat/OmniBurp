@@ -12,6 +12,7 @@ import com.omniburp.net.HttpSender;
 import com.omniburp.net.OobService;
 import com.omniburp.net.OobTracker;
 import com.omniburp.net.ProtocolSender;
+import com.omniburp.project.Projects;
 import com.omniburp.server.ApiServer;
 import com.omniburp.settings.AppSettings;
 import com.omniburp.settings.BurpProxyDetector;
@@ -54,9 +55,11 @@ public class OmniBurpCore {
     public final CodeBase code;
     public final RouteProbe probe;
     public final Sast sast;
-    /** Conclusions of AI code audits, kept across sessions. */
+    /** Conclusions of AI code audits. */
     public final AuditStore audits;
     public final AiOrchestrator ai;
+    /** Folders that keep everything above, one per assessment. */
+    public final Projects projects;
     public final ApiServer server;
     /** "burp" inside Burp Suite, "dev" for the standalone DevServer. */
     public final String mode;
@@ -77,12 +80,12 @@ public class OmniBurpCore {
         repo.setCaptureMode(() -> settings.get().captureMode);
         this.toolchain = new Toolchain(settings);
         this.proxyDetector = new BurpProxyDetector(burpOptions);
-        this.fuzz = new FuzzEngine(repo, settings, toolchain, this.sender);
-        this.idor = new IdorEngine(repo, this.sender);
-        this.code = new CodeBase(repo);
+        this.fuzz = new FuzzEngine(repo, settings, toolchain, this.sender, log);
+        this.idor = new IdorEngine(repo, this.sender, log);
+        this.code = new CodeBase(repo, log);
         repo.setTap(code::observe);
         this.oob = new OobTracker(() -> oobService);
-        this.scans = new ScanManager(new ScanServices(repo, settings, toolchain, this.sender, idor));
+        this.scans = new ScanManager(new ScanServices(repo, settings, toolchain, this.sender, idor), log);
         // Scanner checks, in display order. Add new checks here; the dashboard renders them generically.
         scans.register(new IdorCheck(idor));
         scans.register(new JwtCheck());
@@ -102,8 +105,9 @@ public class OmniBurpCore {
         scans.register(new NucleiCheck(toolchain));
         this.probe = new RouteProbe(repo, this.sender);
         this.sast = new Sast(code, toolchain, settings);
-        this.audits = new AuditStore(store.dataDir() == null ? null : store.dataDir().resolve("audits"), log);
+        this.audits = new AuditStore(log);
         this.ai = new AiOrchestrator(this);
+        this.projects = new Projects(this, store.dataDir(), store.host());
         this.server = new ApiServer(this);
     }
 
@@ -111,6 +115,7 @@ public class OmniBurpCore {
     public String start(int preferredPort) throws Exception {
         String url = server.start(preferredPort);
         repo.setOwnPort(server.port());
+        projects.start();
         if (settings.get().autoDetectProxy) {
             Thread t = new Thread(() -> {
                 try {
@@ -143,5 +148,6 @@ public class OmniBurpCore {
         idor.shutdown();
         scans.shutdown();
         toolchain.shutdown();
+        projects.close();
     }
 }

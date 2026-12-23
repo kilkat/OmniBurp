@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.OmniBurpCore;
+import com.omniburp.code.CodeUnits;
+import com.omniburp.code.CodeView;
 import com.omniburp.flow.FlowGraphBuilder;
 import com.omniburp.fuzz.FuzzJob;
 import com.omniburp.fuzz.FuzzRequest;
@@ -23,6 +25,9 @@ import com.omniburp.jwt.JwtKeys;
 import com.omniburp.model.Param;
 import com.omniburp.net.RawRequest;
 import com.omniburp.net.RawResponse;
+import com.omniburp.report.ReportData;
+import com.omniburp.report.ReportDocx;
+import com.omniburp.report.ReportHtml;
 import com.omniburp.scan.Finding;
 import com.omniburp.scan.ScanContext;
 import com.omniburp.scan.ScanJob;
@@ -227,7 +232,33 @@ public class ApiServer {
         // ---- status / collection
         get("/api/health", c -> Json.obj().put("ok", true).put("name", com.omniburp.Version.NAME)
                 .put("mode", core.mode).put("version", com.omniburp.Version.VERSION));
-        get("/api/stats", c -> core.repo.stats());
+        get("/api/stats", c -> core.repo.stats().set("project", core.projects.current()));
+
+        // ---- projects: one folder per assessment
+        get("/api/projects", c -> core.projects.list());
+        post("/api/projects", c -> {
+            core.projects.create(c.json().path("name").asText(""), c.json().path("note").asText(""));
+            return core.projects.list();
+        });
+        get("/api/projects/([^/]+)", c -> core.projects.view(c.param(0)));
+        post("/api/projects/([^/]+)", c -> {
+            JsonNode b = c.json();
+            core.projects.edit(c.param(0), b.path("name").asText(null), b.path("note").asText(null));
+            return core.projects.list();
+        });
+        post("/api/projects/([^/]+)/open", c -> {
+            core.projects.open(c.param(0));
+            return core.projects.list();
+        });
+        post("/api/projects/([^/]+)/reveal", c -> {
+            core.projects.reveal(c.param(0));
+            return Json.obj().put("ok", true);
+        });
+        delete("/api/projects/([^/]+)", c -> {
+            core.projects.delete(c.param(0));
+            return core.projects.list();
+        });
+
         get("/api/endpoints", c -> {
             List<Endpoint> eps = core.repo.endpoints();
             ObjectNode o = Json.obj();
@@ -271,6 +302,19 @@ public class ApiServer {
                 c.ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + name + "\"");
             }
             c.send(200, yaml ? "application/yaml; charset=utf-8" : "application/json; charset=utf-8", body.getBytes(StandardCharsets.UTF_8));
+            return null;
+        });
+
+        // ---- assessment report: the dashboard selects and words it, both formats are made from the same blocks
+        get("/api/report", c -> ReportData.of(core));
+        post("/api/report/form", c -> {
+            JsonNode b = c.json();
+            core.projects.report(b.path("projectId").asText(), b.path("form"));
+            return Json.obj().put("ok", true);
+        });
+        post("/api/report/(html|docx)", c -> {
+            byte[] data = c.param(0).equals("docx") ? ReportDocx.render(c.json()) : ReportHtml.render(c.json()).getBytes(StandardCharsets.UTF_8);
+            c.send(200, "application/octet-stream", data);   // holds content of the tested servers: never rendered as a page of the dashboard
             return null;
         });
 
@@ -336,11 +380,9 @@ public class ApiServer {
             for (FuzzJob j : jobs) a.add(j.summary());
             return Json.obj().set("jobs", a);
         });
-        get("/api/fuzz/jobs", c -> core.fuzz.summaries());
-        post("/api/fuzz/jobs/clear", c -> {
-            core.fuzz.clearFinished();
-            return Json.obj().put("ok", true);
-        });
+        get("/api/fuzz/jobs", c -> core.fuzz.summaries(c.qi("limit", 0)));
+        post("/api/fuzz/jobs/clear", c -> Json.obj().put("ok", true).put("deleted", core.fuzz.store.clear()));
+        delete("/api/fuzz/jobs/([^/]+)", c -> Json.obj().put("ok", core.fuzz.store.delete(c.param(0))));
         get("/api/fuzz/jobs/([^/]+)", c -> {
             FuzzJob j = core.fuzz.get(c.param(0));
             if (j == null) throw new HttpError(404, "Unknown job");
@@ -352,7 +394,8 @@ public class ApiServer {
         // ---- AI orchestrator
         get("/api/ai/providers", c -> core.ai.providers("1".equals(c.q("refresh"))));
         post("/api/ai/runs", c -> core.ai.view(core.ai.submit(c.json()), 0));
-        get("/api/ai/runs", c -> core.ai.summaries());
+        get("/api/ai/runs", c -> core.ai.summaries(c.qi("limit", 0)));
+        delete("/api/ai/runs/([^/]+)", c -> Json.obj().put("ok", core.ai.store.delete(c.param(0))));
         get("/api/ai/runs/([^/]+)", c -> core.ai.view(aiRun(c), c.qi("since", 0)));
         get("/api/ai/runs/([^/]+)/findings/([^/]+)", c -> {
             Finding f = aiRun(c).finding(c.param(1));
@@ -360,10 +403,7 @@ public class ApiServer {
             return f;
         });
         post("/api/ai/runs/([^/]+)/cancel", c -> Json.obj().put("ok", core.ai.cancel(c.param(0))));
-        post("/api/ai/clear", c -> {
-            core.ai.clearFinished();
-            return Json.obj().put("ok", true);
-        });
+        post("/api/ai/clear", c -> Json.obj().put("ok", true).put("deleted", core.ai.store.clear()));
 
         get("/api/ai/suggestions", c -> core.ai.suggestions(c.q("endpointId")));
         get("/api/ai/watcher", c -> core.ai.watcher().view());
@@ -390,9 +430,14 @@ public class ApiServer {
         get("/api/code/files/([^/]+)", c -> {
             var f = core.code.file(c.param(0));
             if (f == null) throw new HttpError(404, "Unknown file");
-            int line = Math.max(1, c.qi("line", 1)), col = Math.max(1, c.qi("column", 1));
-            return Json.obj().put("name", f.name).put("lang", f.lang).put("lines", f.lines).put("size", f.size).put("line", line)
-                    .put("text", com.omniburp.code.Secrets.mask(f.read(line, col, Math.max(1, Math.min(2000, c.qi("count", 200))), 60_000)));
+            var marks = CodeView.marks(f, core.audits.issues());
+            String unit = c.q("unit");
+            if (unit != null) {
+                var u = CodeUnits.find(f, unit);
+                if (u == null) throw new HttpError(404, "The code of this unit has changed");
+                return CodeView.unit(f, marks, u, rows(c));
+            }
+            return c.q("line") == null ? CodeView.file(f, marks, rows(c)) : CodeView.at(f, marks, Math.max(1, c.qi("line", 1)), Math.max(1, c.qi("column", 1)), rows(c));
         });
         get("/api/code/search", c -> core.code.search(f -> true, c.q("q"), "1".equals(c.q("regex")), Math.max(1, Math.min(300, c.qi("limit", 100)))));
         post("/api/code/folder", c -> {
@@ -425,6 +470,13 @@ public class ApiServer {
         post("/api/code/sast/import", c -> Json.obj().put("results", core.sast.importSarif(c.json().path("sarif").asText())));
         get("/api/code/audit", c -> core.audits.view(core.code));
         get("/api/code/issues/([^/]+)", c -> issue(c));
+        get("/api/code/issues/([^/]+)/code", c -> {
+            var i = issue(c);
+            var f = i.fileId == null ? null : core.code.file(i.fileId);
+            var o = CodeView.issue(f, f == null ? List.of() : CodeView.marks(f, core.audits.issues()), i, rows(c));
+            if (o == null) throw new HttpError(404, "The code is no longer loaded");
+            return o;
+        });
         post("/api/code/issues/([^/]+)", c -> {
             issue(c);
             String status = c.json().path("status").asText();
@@ -483,11 +535,9 @@ public class ApiServer {
             return core.scans.applicability(ids);
         });
         post("/api/scan/jobs", c -> core.scans.submit(c.json()).summary());
-        get("/api/scan/jobs", c -> core.scans.summaries());
-        post("/api/scan/jobs/clear", c -> {
-            core.scans.clearFinished();
-            return Json.obj().put("ok", true);
-        });
+        get("/api/scan/jobs", c -> core.scans.summaries(c.qi("limit", 0)));
+        post("/api/scan/jobs/clear", c -> Json.obj().put("ok", true).put("deleted", core.scans.store.clear()));
+        delete("/api/scan/jobs/([^/]+)", c -> Json.obj().put("ok", core.scans.store.delete(c.param(0))));
         get("/api/scan/jobs/([^/]+)", c -> scanJob(c.param(0)).full(c.q("severity"), c.q("check"), c.q("q")));
         get("/api/scan/jobs/([^/]+)/findings/([^/]+)", c -> {
             Finding f = scanJob(c.param(0)).finding(c.param(1));
@@ -546,6 +596,12 @@ public class ApiServer {
         });
         get("/api/decode/ops", c -> Json.valueToTree(Transformer.OPS));
         get("/api/endpoints/([^/]+)/decoded", c -> decodedParams(c.param(0)));
+    }
+
+    /** Rows the dashboard unfolds, or null for the usual view. */
+    private static int[] rows(Ctx c) {
+        int from = Math.max(0, c.qi("from", 0));
+        return c.q("to") == null ? null : new int[]{from, Math.max(from, c.qi("to", 0))};
     }
 
     private com.omniburp.code.AuditStore.Issue issue(Ctx c) {

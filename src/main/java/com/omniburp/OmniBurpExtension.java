@@ -6,6 +6,8 @@ import com.omniburp.burp.CollaboratorOob;
 import com.omniburp.burp.MontoyaHttpSender;
 import com.omniburp.burp.OmniBurpTab;
 import com.omniburp.burp.TrafficCollector;
+import com.omniburp.project.HostProject;
+import com.omniburp.project.Projects;
 import com.omniburp.settings.SettingsStore;
 
 import java.util.ArrayList;
@@ -31,6 +33,11 @@ public class OmniBurpExtension implements BurpExtension {
             public java.nio.file.Path dataDir() {
                 return com.omniburp.tools.ToolLocator.home().resolve(".omniburp");
             }
+
+            @Override
+            public HostProject host() {
+                return burpProject(api);
+            }
         };
         OmniBurpCore core = new OmniBurpCore("burp", store, new MontoyaHttpSender(api), () -> burpOptions(api),
                 api.logging()::logToOutput);
@@ -42,7 +49,7 @@ public class OmniBurpExtension implements BurpExtension {
         core.scopeCheck = collector::inScope;
         core.oobService = new CollaboratorOob(api);
         core.historyImport = () -> collector.requestImport(true);
-        collector.requestImport(false);   // traffic already in the project
+        collector.importSince(Projects.until(store.host()));   // traffic of the Burp project that OmniBurp has not seen yet
 
         String url;
         try {
@@ -63,6 +70,40 @@ public class OmniBurpExtension implements BurpExtension {
             core.stop();
             api.logging().logToOutput(Version.NAME + " unloaded.");
         });
+    }
+
+    /** Keeps its values in the Burp project file; those of a temporary project end with Burp. */
+    static HostProject burpProject(MontoyaApi api) {
+        return new HostProject() {
+            @Override
+            public String name() {
+                try {
+                    String n = api.project().name();
+                    return n == null || n.isBlank() || n.toLowerCase(java.util.Locale.ROOT).startsWith("temporary") ? null : n.replaceFirst("(?i)\\.burp$", "");
+                } catch (Throwable e) {
+                    return null;   // older Burp
+                }
+            }
+
+            @Override
+            public String get(String key) {
+                try {
+                    return api.persistence().extensionData().getString("omniburp." + key);
+                } catch (Throwable e) {
+                    return null;
+                }
+            }
+
+            @Override
+            public void set(String key, String value) {
+                try {
+                    if (value == null) api.persistence().extensionData().deleteString("omniburp." + key);
+                    else api.persistence().extensionData().setString("omniburp." + key, value);
+                } catch (Throwable e) {
+                    api.logging().logToError("OmniBurp: " + e);
+                }
+            }
+        };
     }
 
     private static List<String> burpOptions(MontoyaApi api) {

@@ -117,6 +117,7 @@ class AiOrchestratorE2eTest {
         for (JsonNode p : l) {
             assertTrue(p.path("installed").asBoolean());
             assertTrue(p.path("signedIn").asBoolean());
+            assertEquals("plan", p.path("billing").asText(), "runs draw on the subscription");
             assertEquals("9.9.9 (fake)", p.path("version").asText());
         }
         assertFalse(l.toString().contains("someone@example.test"), "account details stay out of the dashboard");

@@ -1,5 +1,6 @@
 package com.omniburp.idor;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.omniburp.collect.ApiRepository;
 import com.omniburp.collect.AuthDetector;
 import com.omniburp.fuzz.InsertionPoint;
@@ -11,8 +12,11 @@ import com.omniburp.model.ParamLocation;
 import com.omniburp.net.HttpSender;
 import com.omniburp.net.RawRequest;
 import com.omniburp.net.RawResponse;
+import com.omniburp.project.Folder;
+import com.omniburp.util.Json;
 import com.omniburp.util.Text;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -29,12 +33,16 @@ import java.util.function.Consumer;
 public class IdorEngine {
     public static final String ORIGINAL = "original";
     public static final String ANON = "anon";
+    private static final String FILE = "sessions.json";
 
     private final ApiRepository repo;
     private final HttpSender sender;
+    private final Consumer<String> log;
+    private volatile Folder folder = Folder.none();
     private final Map<String, IdorSession> sessions = Collections.synchronizedMap(new LinkedHashMap<>());
 
-    public IdorEngine(ApiRepository repo, HttpSender sender) {
+    public IdorEngine(ApiRepository repo, HttpSender sender, Consumer<String> log) {
+        this.log = log;
         this.repo = repo;
         this.sender = sender;
         IdorSession anon = new IdorSession();
@@ -60,12 +68,38 @@ public class IdorEngine {
         if (s.headers == null) s.headers = new ArrayList<>();
         s.anonymous = false;
         sessions.put(s.id, s);
+        save();
         return s;
+    }
+
+    /** Shows the identities of another project; they hold its login cookies and are of no use elsewhere. */
+    public void open(Folder f) {
+        sessions.keySet().removeIf(k -> !ANON.equals(k));
+        folder = f;
+        try {
+            JsonNode l = f.read(FILE);
+            if (l != null) for (JsonNode n : l) {
+                IdorSession s = Json.convert(n, IdorSession.class);
+                if (!Text.blank(s.id) && !ANON.equals(s.id)) sessions.put(s.id, s);
+            }
+        } catch (IOException | RuntimeException e) {
+            log.accept("Saved sessions could not be read: " + e.getMessage());
+        }
+    }
+
+    private void save() {
+        try {
+            folder.write(FILE, sessions().stream().filter(s -> !s.anonymous).toList());
+        } catch (IOException e) {
+            log.accept("Sessions could not be saved: " + e.getMessage());
+        }
     }
 
     public boolean deleteSession(String id) {
         if (ANON.equals(id)) return false;
-        return sessions.remove(id) != null;
+        boolean known = sessions.remove(id) != null;
+        if (known) save();
+        return known;
     }
 
     // ------------------------------------------------------------------ scan

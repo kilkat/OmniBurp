@@ -59,11 +59,15 @@ public final class WsExchange {
     }
 
     static List<String> prelude(RawRequest r) {
+        return decodePrelude(r.header(PRELUDE_HEADER));
+    }
+
+    /** Also takes the array as it is, which is how a masked request shows it. */
+    public static List<String> decodePrelude(String h) {
         List<String> out = new ArrayList<>();
-        String h = r.header(PRELUDE_HEADER);
         if (h == null || h.isBlank()) return out;
         try {
-            JsonNode n = Json.tryTree(new String(Base64.getDecoder().decode(h.trim()), StandardCharsets.UTF_8));
+            JsonNode n = Json.tryTree(h.trim().startsWith("[") ? h : new String(Base64.getDecoder().decode(h.trim()), StandardCharsets.UTF_8));
             if (n != null) n.forEach(x -> out.add(x.asText()));
         } catch (IllegalArgumentException ignored) {
             // edited by hand

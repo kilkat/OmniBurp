@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.OmniBurpCore;
 import com.omniburp.code.CodeUnits;
+import com.omniburp.project.ResultStore;
 import com.omniburp.scan.checks.ToolRunner;
 import com.omniburp.settings.AppSettings;
 import com.omniburp.tools.Procs;
@@ -14,7 +15,6 @@ import com.omniburp.util.Text;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -27,13 +27,13 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Starts AI runs: launches the chosen CLI against OmniBurp's MCP server, watches its limits and collects its results. */
 public final class AiOrchestrator {
-    private static final int MAX_RUNS = 20;
-
     private final OmniBurpCore core;
     private final AiTools tools;
     private final McpServer mcp;
     private final Map<String, AiProvider> providers = new LinkedHashMap<>();
-    private final Map<String, AiRun> runs = Collections.synchronizedMap(new LinkedHashMap<>());
+    /** The runs of the open project. */
+    public final ResultStore<AiRun> store;
+    private volatile AiRun lastAuto;
     private final ExecutorService pool = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "omniburp-ai");
         t.setDaemon(true);
@@ -48,11 +48,8 @@ public final class AiOrchestrator {
     public AiOrchestrator(OmniBurpCore core) {
         this.core = core;
         this.tools = new AiTools(core);
-        this.mcp = new McpServer(tools, () -> {
-            synchronized (runs) {
-                return new ArrayList<>(runs.values());
-            }
-        });
+        this.store = new ResultStore<>("ai", AiRun.kind(tools::used), core::log);
+        this.mcp = new McpServer(tools, store::live);
         for (AiProvider p : List.of(new ClaudeProvider(), new CodexProvider())) providers.put(p.id(), p);
         this.watcher = new AiWatcher(core, this);
     }
@@ -172,17 +169,8 @@ public final class AiOrchestrator {
         Path bin = p.locate(configured(p)).orElseThrow(() -> new IllegalStateException(p.name() + " was not found. Install it, or set its path in Settings."));
 
         if (!auto) remember(r);
-        synchronized (runs) {
-            runs.put(r.id, r);
-            // runs the operator started stay longest
-            for (boolean own : new boolean[]{false, true}) {
-                var it = runs.values().iterator();
-                while (runs.size() > MAX_RUNS && it.hasNext()) {
-                    AiRun x = it.next();
-                    if (x.finished() && (own || x.auto)) it.remove();
-                }
-            }
-        }
+        store.add(r);
+        if (auto) lastAuto = r;
         pool.submit(() -> run(r, p, bin));
         return r;
     }
@@ -197,7 +185,10 @@ public final class AiOrchestrator {
     }
 
     private void run(AiRun r, AiProvider p, Path bin) {
-        if (r.cancelled) return;
+        if (r.cancelled) {
+            store.finish(r);
+            return;
+        }
         Path dir = null;
         r.startedAt = System.currentTimeMillis();
         r.status = "running";
@@ -239,6 +230,7 @@ public final class AiOrchestrator {
             r.finishedAt = System.currentTimeMillis();
             r.process = null;
             if (dir != null) ToolRunner.deleteTree(dir);
+            store.finish(r);
         }
     }
 
@@ -367,7 +359,7 @@ public final class AiOrchestrator {
     }
 
     public AiRun get(String id) {
-        return runs.get(id);
+        return store.get(id);
     }
 
     /** A run with the timeline events that changed after {@code since}. */
@@ -375,34 +367,32 @@ public final class AiOrchestrator {
         return r.view(since).put("requests", tools.used(r));
     }
 
-    /** All runs, newest first, without their timelines. */
-    public ArrayNode summaries() {
-        ArrayNode a = Json.arr();
-        List<AiRun> l;
-        synchronized (runs) {
-            l = new ArrayList<>(runs.values());
-        }
-        Collections.reverse(l);
-        for (AiRun r : l) {
-            a.add(view(r, Integer.MAX_VALUE));
-        }
-        return a;
+    /** All runs, newest first. */
+    public List<AiRun> list() {
+        return store.list();
+    }
+
+    /** Newest first, without their timelines; {@code limit} 0 returns all. */
+    public ArrayNode summaries(int limit) {
+        return Json.arr().addAll(store.summaries(limit));
     }
 
     public boolean cancel(String id) {
-        AiRun r = runs.get(id);
-        if (r == null) return false;
-        r.cancelled = true;
-        if (r.status.equals("queued")) r.status = "cancelled";
-        tools.stopJobs(r);
-        return true;
+        for (AiRun r : store.live()) {
+            if (!r.id.equals(id)) continue;
+            r.cancelled = true;
+            if (r.status.equals("queued")) r.status = "cancelled";
+            tools.stopJobs(r);
+            return true;
+        }
+        return false;
     }
 
     /** Recommendations of all runs, newest first; for one endpoint or for all of them. */
     public List<Suggestion> suggestions(String endpointId) {
         List<Suggestion> out = new ArrayList<>();
-        synchronized (runs) {
-            for (AiRun r : runs.values()) for (Suggestion s : r.suggestionsCopy()) if (Text.blank(endpointId) || s.endpointId.equals(endpointId)) out.add(s);
+        for (ObjectNode r : store.summaries(0)) {
+            for (JsonNode s : r.path("suggestions")) if (Text.blank(endpointId) || s.path("endpointId").asText().equals(endpointId)) out.add(Json.convert(s, Suggestion.class));
         }
         out.sort(java.util.Comparator.comparingInt((Suggestion s) -> List.of("high", "medium", "low").indexOf(s.priority)).thenComparing(s -> -s.ts));
         return out;
@@ -417,36 +407,31 @@ public final class AiOrchestrator {
         return tools.units.pending(new AiRun(), false).size();
     }
 
-    /** The latest automatic run. */
+    /** The latest automatic run since the project was opened. */
     AiRun lastAuto() {
-        synchronized (runs) {
-            AiRun last = null;
-            for (AiRun r : runs.values()) if (r.auto) last = r;
-            return last;
-        }
+        return lastAuto;
     }
 
     boolean busy() {
-        synchronized (runs) {
-            return runs.values().stream().anyMatch(r -> r.auto && !r.finished());
-        }
+        return store.live().stream().anyMatch(r -> r.auto);
     }
 
-    public void clearFinished() {
-        synchronized (runs) {
-            runs.values().removeIf(AiRun::finished);
-        }
+    /** Shows the runs of another project. */
+    public void open(com.omniburp.project.Folder f) {
+        watcher.stop();
+        lastAuto = null;
+        store.open(f);
     }
 
     public void shutdown() {
         watcher.stop();
-        synchronized (runs) {
-            for (AiRun r : runs.values()) {
-                r.cancelled = true;
-                Procs.kill(r.process);
-            }
+        for (AiRun r : store.live()) {
+            r.cancelled = true;
+            Procs.kill(r.process);
         }
         pool.shutdownNow();
         mcp.stop();
+        ResultStore.await(pool);
+        store.close();
     }
 }

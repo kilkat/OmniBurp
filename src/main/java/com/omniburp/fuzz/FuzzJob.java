@@ -3,6 +3,7 @@ package com.omniburp.fuzz;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.omniburp.project.ResultStore;
 import com.omniburp.util.Json;
 
 import java.nio.file.Path;
@@ -153,6 +154,43 @@ public class FuzzJob {
         o.put("proxy", proxy);
         return o;
     }
+
+    /** How jobs are saved with their project. The exchanges are in an archive next to the job, see {@link FuzzEngine#detail}. */
+    static final ResultStore.Kind<FuzzJob> KIND = new ResultStore.Kind<>() {
+        @Override
+        public String id(FuzzJob j) {
+            return j.id;
+        }
+
+        @Override
+        public ObjectNode summary(FuzzJob j) {
+            return j.summary();
+        }
+
+        @Override
+        public ObjectNode save(FuzzJob j) {
+            synchronized (j) {
+                ObjectNode o = (ObjectNode) Json.valueToTree(j);
+                for (int i = 0; i < j.results.size(); i++) ((ObjectNode) o.path("results").get(i)).put("file", j.results.get(i).resultFile);
+                return o;
+            }
+        }
+
+        @Override
+        public FuzzJob load(ObjectNode o) {
+            FuzzJob j = Json.convert(o, FuzzJob.class);
+            for (int i = 0; i < j.results.size(); i++) j.results.get(i).resultFile = o.path("results").path(i).path("file").asText(null);
+            return j;
+        }
+
+        @Override
+        public void interrupted(FuzzJob j) {
+            if (j.finished()) return;
+            j.warn(ResultStore.INTERRUPTED);
+            j.finishedAt = Math.max(j.startedAt, j.finishedAt);
+            j.status = "cancelled";
+        }
+    };
 
     /** Full view; {@code onlyMatched} limits results to matched ones, {@code q} filters by text. */
     public synchronized ObjectNode view(boolean onlyMatched, String q, int limit) {
