@@ -78,7 +78,7 @@
   };
   OB.dur = (a, b) => (a && b ? ((b - a) / 1000).toFixed(1) + 's' : a ? ((Date.now() - a) / 1000).toFixed(0) + 's' : '');
   OB.methodBadge = function (m) {
-    const known = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+    const known = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS'];
     return `<span class="badge m-badge m-${known.includes(m) ? m : 'OTHER'}">${OB.esc(m)}</span>`;
   };
   OB.statusBadge = function (s) {
@@ -87,6 +87,27 @@
     return `<span class="badge text-bg-${cls} mono">${s || '–'}</span>`;
   };
   OB.flagBadge = (f) => `<span class="badge flag flag-${OB.esc(f)} text-bg-secondary">${OB.esc(f)}</span>`;
+  /** Path of an endpoint, with the operation when several share one URL (GraphQL, SOAP, postbacks, WebSocket messages). */
+  OB.pathLabel = (e) => OB.esc(e.path) + (e.operation ? ` <span class="badge op-badge">${OB.esc(e.operation)}</span>` : '');
+  OB.pathTitle = (e) => OB.esc(e.path + (e.operation ? ' · ' + e.operation : ''));
+
+  // Traffic kinds. Static files and preflights are collected too, but hidden until asked for.
+  OB.KINDS = ['api', 'graphql', 'soap', 'websocket', 'stream', 'page', 'static', 'preflight'];
+  OB.hiddenKinds = new Set(['static', 'preflight']);
+  /** Toggle chips with counts; {@code hidden} is the set of kinds switched off. */
+  OB.kindChips = function (box, items, hidden, onChange) {
+    const n = {};
+    items.forEach((e) => { n[e.kind] = (n[e.kind] || 0) + 1; });
+    const kinds = OB.KINDS.filter((k) => n[k]);
+    box.innerHTML = kinds.length < 2 && !kinds.some((k) => hidden.has(k)) ? '' : kinds.map((k) =>
+      `<button type="button" class="kind-chip ${hidden.has(k) ? '' : 'on'}" data-kind="${k}" aria-pressed="${!hidden.has(k)}">${OB.t(k)} <b>${n[k]}</b></button>`).join('');
+    box.onclick = (ev) => {
+      const b = ev.target.closest('[data-kind]');
+      if (!b) return;
+      if (hidden.has(b.dataset.kind)) hidden.delete(b.dataset.kind); else hidden.add(b.dataset.kind);
+      onChange();
+    };
+  };
   OB.sevBadge = (s) => `<span class="badge sev-${OB.esc(s)}">${OB.esc(s)}</span>`;
   OB.jobBadge = function (s) {
     const map = { queued: 'secondary', running: 'primary', done: 'success', failed: 'danger', cancelled: 'warning' };
@@ -134,14 +155,16 @@
     opts = opts || {};
     let items = [];
     const selected = new Set(opts.preselect || []);
+    const hidden = new Set(OB.hiddenKinds);
     container.innerHTML = `
       <div class="d-flex gap-2 mb-2 flex-wrap">
-        <input class="form-control form-control-sm flex-grow-1" style="min-width:140px" placeholder="Search host / path" data-r="q">
-        <select class="form-select form-select-sm" style="width:auto;max-width:200px" data-r="host"><option value="">All hosts</option></select>
-        <div class="form-check form-switch m-0 d-flex align-items-center gap-1"><input class="form-check-input" type="checkbox" data-r="ext"><label class="small">External</label></div>
+        <input class="form-control form-control-sm flex-grow-1" style="min-width:140px" placeholder="${OB.t('Search host / path')}" data-r="q">
+        <select class="form-select form-select-sm" style="width:auto;max-width:200px" data-r="host"><option value="">${OB.t('All hosts')}</option></select>
+        <div class="form-check form-switch m-0 d-flex align-items-center gap-1"><input class="form-check-input" type="checkbox" data-r="ext"><label class="small">${OB.t('External')}</label></div>
       </div>
+      <div class="kind-chips mb-2" data-r="kinds"></div>
       <div class="d-flex justify-content-between align-items-center mb-1 small text-body-secondary">
-        <div><a href="#" data-r="all">select visible</a> · <a href="#" data-r="none">clear</a></div><div data-r="count"></div>
+        <div><a href="#" data-r="all">${OB.t('select visible')}</a> · <a href="#" data-r="none">${OB.t('clear')}</a></div><div data-r="count"></div>
       </div>
       <div class="picker-list" data-r="list"></div>`;
     const $ = (r) => container.querySelector(`[data-r="${r}"]`);
@@ -149,20 +172,21 @@
       const q = $('q').value.trim().toLowerCase();
       const host = $('host').value;
       const ext = $('ext').checked;
-      const vis = items.filter((e) => (!host || e.host === host) && (!ext || e.external)
-        && (!q || (e.host + e.path + ' ' + e.method).toLowerCase().includes(q)));
+      OB.kindChips($('kinds'), items, hidden, render);
+      const vis = items.filter((e) => (!host || e.host === host) && (!ext || e.external) && (!hidden.has(e.kind) || selected.has(e.id))
+        && (!q || (e.host + e.path + ' ' + (e.operation || '') + ' ' + e.method).toLowerCase().includes(q)));
       const list = $('list');
-      if (!items.length) list.innerHTML = OB.empty('No endpoints collected yet — browse the target through Burp.');
-      else if (!vis.length) list.innerHTML = OB.empty('No endpoint matches the filter.');
+      if (!items.length) list.innerHTML = OB.empty(OB.t('No endpoints collected yet — browse the target through Burp.'));
+      else if (!vis.length) list.innerHTML = OB.empty(OB.t('No endpoint matches the filter.'));
       else list.innerHTML = vis.slice(0, 800).map((e) => `
         <label class="picker-row" data-id="${OB.esc(e.id)}">
           <input class="form-check-input" type="checkbox" ${selected.has(e.id) ? 'checked' : ''}>
           ${OB.methodBadge(e.method)}
-          <div class="path"><span class="ellipsis mono" title="${OB.esc(e.path)}">${OB.esc(e.path)}</span>
+          <div class="path"><span class="ellipsis mono" title="${OB.pathTitle(e)}">${OB.pathLabel(e)}</span>
             <span class="host ellipsis">${OB.esc(e.host)}</span></div>
           <div class="text-nowrap">${opts.badges ? opts.badges(e) : ''}</div>
         </label>`).join('');
-      $('count').textContent = `${selected.size} selected · ${vis.length}/${items.length} shown`;
+      $('count').textContent = OB.t('{a} selected · {b}/{c} shown').replace('{a}', selected.size).replace('{b}', vis.length).replace('{c}', items.length);
       container._visible = vis;
     };
     const fire = () => { render(); if (opts.onChange) opts.onChange(Array.from(selected)); };
@@ -182,7 +206,7 @@
         Array.from(selected).forEach((id) => { if (!ids.has(id)) selected.delete(id); });
         const hosts = Array.from(new Set(items.map((i) => i.host))).sort();
         const cur = $('host').value;
-        $('host').innerHTML = '<option value="">All hosts</option>' + hosts.map((h) => `<option ${h === cur ? 'selected' : ''}>${OB.esc(h)}</option>`).join('');
+        $('host').innerHTML = `<option value="">${OB.t('All hosts')}</option>` + hosts.map((h) => `<option ${h === cur ? 'selected' : ''}>${OB.esc(h)}</option>`).join('');
         render();
       },
       selected: () => Array.from(selected),
@@ -256,6 +280,16 @@
     try { view.mount(root, OB.state[resolved] || {}); } catch (e) { console.error(e); root.innerHTML = `<div class="alert alert-danger">${OB.esc(e.message)}</div>`; }
     OB.state[resolved] = {};
   }
+
+  /** Tells the user which capture policy is active, because it decides what shows up. */
+  OB.scopeHint = function (s) {
+    if (!s || s.scopeDefined === undefined) return '';
+    if (s.captureMode === 'all') return OB.t('Collecting every request, in scope or not.');
+    if (s.captureMode === 'api') return OB.t('Collecting API-like calls only, in scope or not.');
+    return s.scopeDefined
+      ? OB.t("Collecting everything inside Burp's target scope.") + (s.outOfScope ? ' ' + OB.t('{n} out-of-scope message(s) skipped.').replace('{n}', OB.fmt(s.outOfScope)) : '')
+      : OB.t('No target scope is set in Burp, so only API-like calls are collected. Set a scope to collect everything in it.');
+  };
 
   let lastVersion = null;
   async function pollStats() {

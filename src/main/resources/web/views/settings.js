@@ -20,6 +20,7 @@
     OB.$(root, '#st-ysoserial').value = s.ysoserialPath || '';
     OB.$(root, '#st-java').value = s.javaPath || '';
     OB.$(root, '#st-python').value = s.pythonPath || '';
+    OB.$(root, '#st-capture').value = s.captureMode;
     OB.$(root, '#st-threads').value = s.threads;
     OB.$(root, '#st-rate').value = s.rate;
     OB.$(root, '#st-timeout').value = s.timeoutSec;
@@ -60,6 +61,7 @@
       ffufPath: OB.$(root, '#st-ffuf').value.trim(), nucleiPath: OB.$(root, '#st-nuclei').value.trim(),
       sstimapPath: OB.$(root, '#st-sstimap').value.trim(), sqlmapPath: OB.$(root, '#st-sqlmap').value.trim(),
       ysoserialPath: OB.$(root, '#st-ysoserial').value.trim(), javaPath: OB.$(root, '#st-java').value.trim(), pythonPath: OB.$(root, '#st-python').value.trim(),
+      captureMode: OB.$(root, '#st-capture').value,
       threads: n('#st-threads'), rate: n('#st-rate'), timeoutSec: n('#st-timeout'),
     };
     try { fill(await OB.post('/api/settings', body)); await tools(); OB.toast(OB.t('Settings saved'), 'success'); } catch (e) { OB.fail(e); }
@@ -96,6 +98,13 @@
                 <span class="small text-body-secondary" id="st-detect-result"></span></div>
               <div class="small mt-2">${OB.t('Effective proxy:')} <span class="mono" id="st-proxyurl"></span></div>
               <div class="alert alert-secondary small mt-3 mb-0">${OB.t("If every fuzz response is 404 / 5xx, the port here usually differs from Burp's listener (Proxy → Proxy settings). Auto-detect fixes it.")}</div>
+            </div></div>
+            <div class="card mb-3"><div class="card-header">${OB.t('Traffic collection')}</div><div class="card-body">
+              <select class="form-select" id="st-capture">
+                <option value="scope">${OB.t("Everything in Burp's target scope (recommended)")}</option>
+                <option value="all">${OB.t('Everything, regardless of scope')}</option>
+                <option value="api">${OB.t('API-like calls only, regardless of scope')}</option></select>
+              <div class="small text-body-secondary mt-2">${OB.t('Pages, uploads, SOAP, GraphQL, streams, WebSocket messages, preflights and static files are all collected in the first two modes. While no scope is set, the first mode collects API-like calls only.')}</div>
             </div></div>
             <div class="card mb-3"><div class="card-header">${OB.t('Engine defaults')}</div><div class="card-body"><div class="row g-2">
               <div class="col-4"><div class="form-label">${OB.t('Threads')}</div><input type="number" class="form-control" id="st-threads" min="1" max="500"></div>

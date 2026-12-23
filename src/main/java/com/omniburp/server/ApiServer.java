@@ -245,6 +245,12 @@ public class ApiServer {
             return Json.obj().put("ok", true);
         });
 
+        post("/api/collect/import", c -> {
+            if (core.historyImport == null) throw new IllegalStateException("The proxy history is only available inside Burp Suite");
+            core.historyImport.run();
+            return Json.obj().put("ok", true);
+        });
+
         // ---- export
         get("/api/openapi\\.(yaml|json)", c -> {
             Set<String> ids = null;
@@ -293,6 +299,28 @@ public class ApiServer {
             o.put("count", p.size());
             o.set("sample", Json.valueToTree(p.subList(0, Math.min(50, p.size()))));
             return o;
+        });
+        get("/api/fuzz/smart/sets", c -> com.omniburp.fuzz.SmartPayloads.describe());
+        post("/api/fuzz/smart/preview", c -> {
+            JsonNode b = c.json();
+            Set<String> keys = new HashSet<>();
+            b.path("points").forEach(n -> keys.add(n.asText()));
+            List<String> sets = new ArrayList<>();
+            b.path("sets").forEach(n -> sets.add(n.asText()));
+            ArrayNode out = Json.arr();
+            for (var p : core.fuzz.insertionPoints(b.path("endpointId").asText())) {
+                if (!keys.contains(p.key)) continue;
+                var probes = com.omniburp.fuzz.SmartPayloads.build(p, sets, core.repo);
+                ObjectNode o = out.addObject().put("point", p.label()).put("count", probes.size());
+                o.set("sets", Json.valueToTree(sets.isEmpty() ? com.omniburp.fuzz.SmartPayloads.choose(p) : sets));
+                o.set("sample", Json.valueToTree(probes.stream().limit(12).map(x -> Text.truncate(x.value(), 80)).toList()));
+            }
+            return out;
+        });
+        get("/api/fuzz/jobs/([^/]+)/analysis", c -> {
+            FuzzJob j = core.fuzz.get(c.param(0));
+            if (j == null) throw new HttpError(404, "Unknown job");
+            return com.omniburp.fuzz.FuzzAnalyzer.report(j, Math.max(1, Math.min(200, c.qi("limit", 30))));
         });
         post("/api/fuzz/jobs", c -> {
             FuzzRequest req = c.json(FuzzRequest.class);

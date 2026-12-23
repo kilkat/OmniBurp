@@ -8,6 +8,7 @@ import com.omniburp.fuzz.InsertionPoints;
 import com.omniburp.idor.Similarity;
 import com.omniburp.model.Endpoint;
 import com.omniburp.model.ParamLocation;
+import com.omniburp.net.BodyFormat;
 import com.omniburp.net.RawRequest;
 import com.omniburp.util.Json;
 import com.omniburp.util.Text;
@@ -55,19 +56,33 @@ public final class Probes {
         return RawRequest.parse(InsertionPoints.render(base, List.of(p), x -> encoded, null));
     }
 
-    static String encode(RawRequest base, InsertionPoint p, String value) {
+    /** Encodes {@code value} for the place {@code p} occupies, so the server decodes it back to exactly {@code value}. */
+    public static String encode(RawRequest base, InsertionPoint p, String value) {
         return switch (p.location) {
             case QUERY, PATH -> Codecs.urlEncode(value);
             case COOKIE -> cookieEncode(value);
             case HEADER -> value.replaceAll("[\\r\\n]", " ");
             case BODY -> {
-                JsonNode json = base.body == null ? null : Json.tryTree(base.body);
+                JsonNode json = BodyFormat.json(base.body);
                 if (json != null) {
+                    int hash = p.name.indexOf('#');
+                    if (hash > 0 && json.at(p.name).isMissingNode()) {
+                        String doc = json.at(p.name.substring(0, hash)).asText("");
+                        boolean quoted = BodyFormat.graphqlArgs(doc).stream()
+                                .anyMatch(f -> f.name().equals(p.name.substring(hash + 1)) && BodyFormat.quoted(doc, f));
+                        if (!quoted && isNumeric(value)) yield value;
+                        String literal = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "\\r").replace("\n", "\\n");
+                        yield jsonEscape(quoted ? literal : "\"" + literal + "\"");
+                    }
                     JsonNode at = json.at(p.name);
                     String esc = jsonEscape(value);
                     yield at.isTextual() || at.isMissingNode() ? esc : "\"" + esc + "\"";
                 }
-                yield Codecs.urlEncode(value);
+                yield switch (BodyFormat.of(base)) {
+                    case XML -> BodyFormat.xmlEscape(value);
+                    case MULTIPART, OTHER -> value;
+                    default -> Codecs.urlEncode(value);
+                };
             }
         };
     }

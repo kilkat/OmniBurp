@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.util.Json;
 
 import java.net.InetSocketAddress;
+import java.util.Set;
 
 /** Global settings shared by every engine (ffuf, nuclei, sstimap, IDOR replay). */
 public class AppSettings {
@@ -24,6 +25,12 @@ public class AppSettings {
         public int rate = 0;
         public int timeoutSec = 10;
         public boolean autoDetectProxy = true;
+        /**
+         * What to collect. "scope": everything inside Burp's target scope and nothing outside it (API-like traffic only while no
+         * scope is defined). "all": every exchange regardless of scope. "api": API-like calls regardless of scope.
+         */
+        public String captureMode = "scope";
+
     }
 
     private final SettingsStore store;
@@ -61,6 +68,7 @@ public class AppSettings {
         if (d.timeoutSec <= 0 || d.timeoutSec > 600) throw new IllegalArgumentException("timeoutSec must be 1-600");
         if (d.rate < 0) throw new IllegalArgumentException("rate must be >= 0");
         if (d.proxyHost == null || d.proxyHost.isBlank()) d.proxyHost = "127.0.0.1";
+        if (!Set.of("scope", "all", "api").contains(d.captureMode)) throw new IllegalArgumentException("captureMode must be scope, all or api");
         data = d;
         store.save(Json.write(data));
         return get();

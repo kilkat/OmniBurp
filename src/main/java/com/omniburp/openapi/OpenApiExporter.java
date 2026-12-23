@@ -41,6 +41,7 @@ public final class OpenApiExporter {
         for (Endpoint e : endpoints) {
             if (opt.host() != null && !opt.host().isBlank() && !opt.host().equalsIgnoreCase(e.host)) continue;
             if (opt.ids() != null && !opt.ids().isEmpty() && !opt.ids().contains(e.id)) continue;
+            if (Set.of("static", "preflight", "websocket").contains(e.kind)) continue;   // not describable as API operations
             eps.add(e);
         }
         ObjectNode root = Json.obj();
@@ -68,7 +69,7 @@ public final class OpenApiExporter {
             if (!Set.of("get", "put", "post", "delete", "options", "head", "patch", "trace").contains(m)) continue;
             ObjectNode op = item.has(m) ? (ObjectNode) item.get(m) : item.putObject(m);
             op.putArray("tags").add(e.host);
-            op.put("summary", e.method + " " + e.path);
+            op.put("summary", e.method + " " + (op.has("x-omniburp") ? e.path : e.display()));
             String opId = operationId(e);
             String uniq = opId;
             int n = 2;
@@ -101,11 +102,13 @@ public final class OpenApiExporter {
             if (params.isEmpty()) op.remove("parameters");
 
             if (e.requestSchema != null) {
-                ObjectNode rb = op.putObject("requestBody");
+                // several operations can share one URL (GraphQL, SOAP, postbacks): their bodies are merged
+                ObjectNode rb = op.has("requestBody") ? (ObjectNode) op.get("requestBody") : op.putObject("requestBody");
                 rb.put("required", true);
-                rb.putObject("content")
-                        .putObject(e.requestContentType != null ? e.requestContentType : "application/json")
-                        .set("schema", e.requestSchema);
+                ObjectNode content = rb.has("content") ? (ObjectNode) rb.get("content") : rb.putObject("content");
+                String type = e.requestContentType != null ? e.requestContentType : "application/json";
+                ObjectNode known = content.path(type).path("schema") instanceof ObjectNode k ? k : null;
+                content.putObject(type).set("schema", com.omniburp.collect.SchemaInferer.merge(known, e.requestSchema));
             }
 
             ObjectNode responses = op.putObject("responses");

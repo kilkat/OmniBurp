@@ -4,6 +4,7 @@ import com.omniburp.collect.ApiRepository;
 import com.omniburp.fuzz.FuzzEngine;
 import com.omniburp.idor.IdorEngine;
 import com.omniburp.net.HttpSender;
+import com.omniburp.net.ProtocolSender;
 import com.omniburp.server.ApiServer;
 import com.omniburp.settings.AppSettings;
 import com.omniburp.settings.BurpProxyDetector;
@@ -41,17 +42,20 @@ public class OmniBurpCore {
     /** "burp" inside Burp Suite, "dev" for the standalone DevServer. */
     public final String mode;
     private final Consumer<String> log;
+    /** Re-reads Burp's proxy history into the repository; null outside Burp. */
+    public volatile Runnable historyImport;
 
     public OmniBurpCore(String mode, SettingsStore store, HttpSender sender, Supplier<List<String>> burpOptions, Consumer<String> log) {
         this.mode = mode;
         this.log = log;
         this.settings = new AppSettings(store);
+        this.sender = new ProtocolSender(sender);
+        repo.setCaptureMode(() -> settings.get().captureMode);
         this.toolchain = new Toolchain(settings);
         this.proxyDetector = new BurpProxyDetector(burpOptions);
-        this.fuzz = new FuzzEngine(repo, settings, toolchain);
-        this.idor = new IdorEngine(repo, sender);
-        this.sender = sender;
-        this.scans = new ScanManager(new ScanServices(repo, settings, toolchain, sender, idor));
+        this.fuzz = new FuzzEngine(repo, settings, toolchain, this.sender);
+        this.idor = new IdorEngine(repo, this.sender);
+        this.scans = new ScanManager(new ScanServices(repo, settings, toolchain, this.sender, idor));
         // Scanner checks, in display order. Add new checks here; the dashboard renders them generically.
         scans.register(new IdorCheck(idor));
         scans.register(new JwtCheck());

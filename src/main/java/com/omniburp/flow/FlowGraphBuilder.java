@@ -61,7 +61,7 @@ public final class FlowGraphBuilder {
             Endpoint ep = epById.get(c.endpointId);
             if (ep == null) continue;
             String aid = "api:" + ep.id;
-            ObjectNode an = node(nodes, aid, "api", ep.method + " " + ep.path, ep.host);
+            ObjectNode an = node(nodes, aid, "api", ep.method + " " + ep.display(), ep.host);
             an.put("endpointId", ep.id);
             an.put("method", ep.method);
             an.put("path", ep.path);

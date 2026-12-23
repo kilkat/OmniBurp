@@ -35,6 +35,9 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
     systemProperty("junit.jupiter.execution.timeout.default", "240 s")
+    systemProperty("junit.jupiter.execution.parallel.enabled", "true")   // only for classes marked @Execution(CONCURRENT)
+    // test classes are independent (each starts its own servers on free ports)
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 3).coerceIn(1, 4)
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = false

@@ -21,6 +21,8 @@ public class ObservedExchange {
     public long timestamp = System.currentTimeMillis();
     /** Burp scope verdict, or null when unknown (DevServer / tests). */
     public Boolean inScope;
+    /** Response to a request that was already recorded while it was still pending (long-poll, stream). */
+    public boolean lateResponse;
 
     public String requestHeader(String name) {
         for (Header h : requestHeaders) if (h.name.equalsIgnoreCase(name)) return h.value;

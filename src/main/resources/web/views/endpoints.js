@@ -3,6 +3,7 @@
   'use strict';
   const OB = window.OB;
   let root = null, items = [], selectedId = null, detailCache = null;
+  const hidden = new Set(OB.hiddenKinds);
 
   function filters() {
     return {
@@ -24,7 +25,7 @@
   function visible() {
     const f = filters();
     return items.filter((e) => (!f.host || e.host === f.host) && (!f.flag || (e.flags || []).includes(f.flag)) && (!f.ext || e.external)
-      && (!f.q || (e.method + ' ' + e.host + e.path).toLowerCase().includes(f.q)));
+      && !hidden.has(e.kind) && (!f.q || (e.method + ' ' + e.host + e.path + ' ' + (e.operation || '')).toLowerCase().includes(f.q)));
   }
 
   function authCell(e) {
@@ -46,6 +47,7 @@
   }
 
   function renderTable() {
+    OB.kindChips(OB.$(root, '#ep-kinds'), items, hidden, renderTable);
     const vis = visible();
     OB.$(root, '#ep-count').textContent = OB.t('{a} of {b}').replace('{a}', vis.length).replace('{b}', items.length);
     const body = OB.$(root, '#ep-body');
@@ -56,7 +58,7 @@
     body.innerHTML = vis.map((e) => `<tr data-id="${e.id}" class="${e.id === selectedId ? 'selected' : ''}">
       <td>${OB.methodBadge(e.method)}</td>
       <td class="ellip" style="width:20%" title="${OB.esc(e.host)}">${OB.esc(e.host)}</td>
-      <td class="ellip mono" style="width:38%" title="${OB.esc(e.path)}">${OB.esc(e.path)}</td>
+      <td class="ellip mono" style="width:38%" title="${OB.pathTitle(e)}">${OB.pathLabel(e)}</td>
       <td class="text-nowrap">${authCell(e)}</td>
       <td class="mono">${e.hits}</td>
       <td>${(e.flags || []).map(OB.flagBadge).join('')}</td></tr>`).join('');
@@ -74,10 +76,11 @@
     const samples = (e.samples || []).slice().reverse();
     panel.innerHTML = `
       <div class="card"><div class="card-header d-flex justify-content-between align-items-center">
-        <span>${OB.methodBadge(e.method)} <span class="mono">${OB.esc(e.path)}</span></span>
+        <span>${OB.methodBadge(e.method)} <span class="mono">${OB.pathLabel(e)}</span></span>
         <button class="btn-close btn-sm" id="ep-close" title="Close"></button></div>
       <div class="card-body">
         <dl class="kv mb-2"><dt>${OB.t('Origin')}</dt><dd class="mono">${OB.esc(e.origin)}</dd>
+          <dt>${OB.t('Kind')}</dt><dd>${OB.t(e.kind)}</dd>
           <dt>${OB.t('Hits')}</dt><dd>${e.hits} · ${OB.t('auth')} ${e.authHits} · ${OB.t('anon')} ${e.anonHits}</dd>
           <dt>${OB.t('Sessions')}</dt><dd class="mono">${(e.sessionTags || []).map(OB.esc).join(', ') || '–'}</dd>
           <dt>${OB.t('Last seen')}</dt><dd>${OB.ago(e.lastSeen)}</dd>
@@ -93,6 +96,7 @@
           <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-samples" type="button">${OB.t('Request / Response')}</button></li>
           <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-schema" type="button">${OB.t('Schemas')}</button></li>
           <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-decoded" type="button" id="ep-dec-tab">${OB.t('Decoded')}</button></li>
+          ${(e.messages || []).length ? `<li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-messages" type="button">${OB.t('Messages')} (${e.messages.length})</button></li>` : ''}
         </ul>
         <div class="tab-content pt-2">
           <div class="tab-pane fade show active" id="ept-params">
@@ -110,6 +114,8 @@
             ${Object.entries(e.responses || {}).map(([st, r]) => `<div class="form-label mt-2">${OB.t('Response')} ${OB.statusBadge(st)} ${OB.esc(r.contentType || '')} · ${r.count}x</div>${OB.raw(r.schema ? JSON.stringify(r.schema, null, 2) : '(no JSON schema)')}`).join('')}
           </div>
           <div class="tab-pane fade" id="ept-decoded">${OB.empty('Loading…')}</div>
+          <div class="tab-pane fade" id="ept-messages">${(e.messages || []).slice().reverse().map((m) => `<div class="ws-msg"><div class="small text-body-secondary">
+            ${m.client ? '↑ ' + OB.t('client') : '↓ ' + OB.t('server')} · ${OB.esc(new Date(m.ts).toLocaleTimeString())}${m.binary ? ' · ' + OB.t('binary (hex)') : ''}</div>${OB.raw(m.payload)}</div>`).join('')}</div>
         </div></div></div>`;
     const showSample = () => {
       const s = samples[Number(OB.$(panel, '#ep-sample').value)];
@@ -162,6 +168,7 @@
     items = data.items || [];
     renderSelectors();
     renderTable();
+    OB.$(root, '#ep-scope').textContent = OB.scopeHint(OB.stats);
   }
 
   OB.register('endpoints', {
@@ -171,7 +178,8 @@
       selectedId = null;
       el.innerHTML = `
         <div class="ob-page-head"><div><h1>${OB.t('Endpoints')}</h1><div class="sub">${OB.t('Templated operations inferred from proxied traffic.')}</div></div>
-          <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-danger" id="ep-clear">${OB.t('Clear collected data')}</button></div></div>
+          <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" id="ep-import" title="${OB.t('Collects matching messages already in Burp → Proxy → HTTP / WebSockets history.')}">${OB.t('Import proxy history')}</button>
+            <button class="btn btn-sm btn-outline-danger" id="ep-clear">${OB.t('Clear collected data')}</button></div></div>
         <div class="card mb-3"><div class="card-body py-2 d-flex gap-2 flex-wrap align-items-center">
           <input class="form-control form-control-sm" style="max-width:280px" placeholder="${OB.t('Search method, host or path')}" id="ep-q">
           <select class="form-select form-select-sm" style="width:auto;max-width:220px" id="ep-host"></select>
@@ -182,11 +190,13 @@
           <button class="btn btn-sm btn-outline-secondary" id="ep-save">${OB.t('Save filter')}</button>
           <button class="btn btn-sm btn-outline-secondary" id="ep-del" title="${OB.t('Delete selected saved filter')}">${OB.t('Delete')}</button>
           <span class="ms-auto small text-body-secondary" id="ep-count"></span>
+          <div class="kind-chips w-100" id="ep-kinds"></div>
+          <div class="small text-body-secondary w-100" id="ep-scope"></div>
         </div></div>
         <div class="row g-3">
           <div class="col-xl-7"><div class="card"><div class="card-body p-0 scroll-y" style="max-height:calc(100vh - 210px)" id="ep-scroll">
             <table class="table table-sm table-hover table-clickable" style="table-layout:fixed"><thead><tr>
-              <th style="width:70px">${OB.t('Method')}</th><th style="width:20%">${OB.t('Host')}</th><th>${OB.t('Path')}</th><th style="width:110px">${OB.t('Auth')}</th><th style="width:52px">${OB.t('Hits')}</th><th style="width:28%">${OB.t('Flags')}</th>
+              <th style="width:70px">${OB.t('Method')}</th><th style="width:16%">${OB.t('Host')}</th><th>${OB.t('Path')}</th><th style="width:110px">${OB.t('Auth')}</th><th style="width:52px">${OB.t('Hits')}</th><th style="width:28%">${OB.t('Flags')}</th>
             </tr></thead><tbody id="ep-body"></tbody></table></div></div></div>
           <div class="col-xl-5"><div class="detail-panel" id="ep-detail">${placeholder()}</div></div>
         </div>`;
@@ -216,6 +226,9 @@
         saved.splice(Number(i), 1);
         OB.store.set('filters', saved);
         renderSelectors();
+      });
+      OB.$(el, '#ep-import').addEventListener('click', async () => {
+        try { await OB.post('/api/collect/import'); OB.toast(OB.t('Importing the proxy history…'), 'info'); } catch (e) { OB.fail(e); }
       });
       OB.$(el, '#ep-clear').addEventListener('click', async () => {
         if (!confirm(OB.t('Delete all collected endpoints and call logs? This cannot be undone.'))) return;

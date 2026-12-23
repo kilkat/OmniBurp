@@ -40,6 +40,7 @@ public final class PayloadGenerator {
                     }
                 }
             }
+            case "SMART" -> throw new IllegalArgumentException("Smart payloads depend on the insertion point; preview them on a target");
             default -> throw new IllegalArgumentException("Unknown payload type: " + spec.type);
         }
         if (out.isEmpty()) throw new IllegalArgumentException("Payload list is empty");

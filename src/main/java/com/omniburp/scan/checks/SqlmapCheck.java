@@ -80,7 +80,7 @@ public class SqlmapCheck implements ScanCheck {
 
     @Override
     public boolean appliesTo(Endpoint ep) {
-        return Probes.hasParams(ep);
+        return !ep.webSocket() && Probes.hasParams(ep);
     }
 
     @Override

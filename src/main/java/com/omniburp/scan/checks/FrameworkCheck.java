@@ -188,6 +188,7 @@ public class FrameworkCheck implements ScanCheck {
         for (var h : base.headers) {
             String n = h.name.toLowerCase();
             if (n.equals("content-length") || n.equals("content-type") || n.equals("accept-encoding")) continue;
+            if (n.equals("upgrade") || n.startsWith("sec-websocket") || n.startsWith("x-omniburp")) continue;   // WebSocket carrier
             r.headers.add(new com.omniburp.model.Header(h.name, h.value));
         }
         if (body != null) {

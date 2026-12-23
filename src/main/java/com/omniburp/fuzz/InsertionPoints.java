@@ -10,7 +10,9 @@ import com.omniburp.collect.PathTemplater;
 import com.omniburp.model.Endpoint;
 import com.omniburp.model.Header;
 import com.omniburp.model.ParamLocation;
+import com.omniburp.net.BodyFormat;
 import com.omniburp.net.RawRequest;
+import com.omniburp.net.WsExchange;
 import com.omniburp.util.Json;
 import com.omniburp.util.Text;
 
@@ -28,7 +30,8 @@ public final class InsertionPoints {
     public static final String PREVIEW_MARKER = "${fuzz}";
     private static final Set<String> SKIP_HEADERS = Set.of(
             "host", "content-length", "connection", "cookie", "accept-encoding", "keep-alive", "te",
-            "upgrade-insecure-requests", "priority", "transfer-encoding", ApiRepository.TOOL_HEADER.toLowerCase(Locale.ROOT));
+            "upgrade-insecure-requests", "priority", "transfer-encoding", "upgrade", ApiRepository.TOOL_HEADER.toLowerCase(Locale.ROOT),
+            WsExchange.PRELUDE_HEADER.toLowerCase(Locale.ROOT));
 
     private InsertionPoints() {}
 
@@ -79,7 +82,8 @@ public final class InsertionPoints {
             out.add(p);
         }
         if (r.body != null && !r.body.isEmpty()) {
-            JsonNode json = Json.tryTree(r.body);
+            JsonNode json = BodyFormat.json(r.body);
+            BodyFormat.Type type = BodyFormat.of(r);
             if (json != null) {
                 List<String[]> leaves = new ArrayList<>();
                 leaves(json, "", leaves, 0);
@@ -87,21 +91,40 @@ public final class InsertionPoints {
                     InsertionPoint p = new InsertionPoint(ParamLocation.BODY, l[0], l[1]);
                     p.idLike = isIdLike(lastSeg(l[0]), l[1]);
                     out.add(p);
+                    if (l[0].endsWith("/query")) {
+                        for (BodyFormat.Field f : BodyFormat.graphqlArgs(l[1])) {
+                            InsertionPoint a = new InsertionPoint(ParamLocation.BODY, l[0] + "#" + f.name(), f.value());
+                            a.idLike = isIdLike(f.name(), f.value());
+                            out.add(a);
+                        }
+                    }
                 }
-            } else if (isForm(r)) {
+            } else if (type == BodyFormat.Type.MULTIPART || type == BodyFormat.Type.XML) {
+                for (BodyFormat.Field f : BodyFormat.fields(r)) {
+                    InsertionPoint p = new InsertionPoint(ParamLocation.BODY, f.name(), f.value());
+                    p.idLike = isIdLike(lastSeg(f.name()), f.value());
+                    out.add(p);
+                }
+            } else if (type == BodyFormat.Type.FORM) {
                 for (String[] f : RawRequest.parsePairs(r.body.trim())) {
                     InsertionPoint p = new InsertionPoint(ParamLocation.BODY, f[0], f[1]);
                     p.idLike = isIdLike(f[0], f[1]);
                     out.add(p);
                 }
+            } else if (printable(r.body)) {
+                out.add(new InsertionPoint(ParamLocation.BODY, BodyFormat.RAW_FIELD, Text.truncate(r.body, 400)));
             }
         }
         return out;
     }
 
-    private static boolean isForm(RawRequest r) {
-        String ct = Text.nz(r.header("Content-Type")).toLowerCase(Locale.ROOT);
-        return ct.contains("x-www-form-urlencoded") || (ct.isEmpty() && r.body.contains("=") && !r.body.contains("\n"));
+    private static boolean printable(String s) {
+        int n = Math.min(s.length(), 2000);
+        for (int i = 0; i < n; i++) {
+            char c = s.charAt(i);
+            if ((c < 0x20 && c != '\t' && c != '\r' && c != '\n') || c == '\uFFFD') return false;
+        }
+        return true;
     }
 
     private static String lastSeg(String pointer) {
@@ -177,9 +200,16 @@ public final class InsertionPoints {
         // body
         List<InsertionPoint> bp = points.stream().filter(p -> p.location == ParamLocation.BODY).toList();
         if (!bp.isEmpty() && r.body != null && !r.body.isEmpty()) {
-            JsonNode json = Json.tryTree(r.body);
+            JsonNode json = BodyFormat.json(r.body);
+            BodyFormat.Type type = BodyFormat.of(r);
             if (json != null) {
-                r.body = renderJson(json, bp, marker);
+                r.body = BodyFormat.framePrefix(r.body) + renderJson(json, bp, marker);
+            } else if (type == BodyFormat.Type.MULTIPART || type == BodyFormat.Type.XML) {
+                Map<String, String> values = new LinkedHashMap<>();
+                for (InsertionPoint p : bp) values.put(p.name, marker.apply(p));
+                r.body = BodyFormat.replace(r.header("Content-Type"), r.body, values);
+            } else if (type != BodyFormat.Type.FORM) {
+                for (InsertionPoint p : bp) if (p.name.equals(BodyFormat.RAW_FIELD)) r.body = marker.apply(p);
             } else {
                 Map<String, InsertionPoint> fp = byName(bp, ParamLocation.BODY);
                 StringBuilder sb = new StringBuilder();
@@ -199,7 +229,31 @@ public final class InsertionPoints {
         JsonNode copy = json.deepCopy();
         Map<String, String[]> tokens = new LinkedHashMap<>();
         int n = 0;
+        // GraphQL literals live inside the document string: cut them out by offset, last one first
+        Map<String, List<InsertionPoint>> inDocument = new LinkedHashMap<>();
         for (InsertionPoint p : points) {
+            int h = p.name.indexOf('#');
+            if (h > 0) inDocument.computeIfAbsent(p.name.substring(0, h), k -> new ArrayList<>()).add(p);
+        }
+        for (var e : inDocument.entrySet()) {
+            JsonPointer ptr = JsonPointer.compile(e.getKey());
+            String doc = copy.at(ptr).asText("");
+            if (!(copy.at(ptr.head()) instanceof ObjectNode o)) continue;
+            StringBuilder sb = new StringBuilder(doc);
+            List<BodyFormat.Field> args = BodyFormat.graphqlArgs(doc);
+            for (int i = args.size() - 1; i >= 0; i--) {
+                BodyFormat.Field f = args.get(i);
+                for (InsertionPoint p : e.getValue()) {
+                    if (!p.name.substring(p.name.indexOf('#') + 1).equals(f.name())) continue;
+                    String token = "__OMNIBURP_MARK_" + (n++) + "__";
+                    sb.replace(f.start(), f.end(), token);
+                    tokens.put(token, new String[]{marker.apply(p), "true"});
+                }
+            }
+            o.set(ptr.last().getMatchingProperty(), TextNode.valueOf(sb.toString()));
+        }
+        for (InsertionPoint p : points) {
+            if (p.name.indexOf('#') > 0 && inDocument.containsKey(p.name.substring(0, p.name.indexOf('#')))) continue;
             String token = "__OMNIBURP_MARK_" + (n++) + "__";
             JsonPointer ptr = JsonPointer.compile(p.name);
             JsonNode parent = copy.at(ptr.head());

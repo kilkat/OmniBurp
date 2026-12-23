@@ -23,6 +23,10 @@ public class FuzzJob {
     public String host;
     public String path;
     public String mode;
+    /** "ffuf" or "native" (OmniBurp's own sender: WebSockets, smart payloads, or ffuf missing). */
+    public String engine = "ffuf";
+    /** The untouched request's response, when the engine measured one. */
+    public Result baseline;
     public List<String> points = new ArrayList<>();
     public int payloadCount;
     public long total;
@@ -64,8 +68,35 @@ public class FuzzJob {
         public long durationMs;
         public boolean matched;
         public List<String> tags = new ArrayList<>();
+        /** What stands out about the response, see {@link FuzzAnalyzer}. */
+        public List<String> signals = new ArrayList<>();
+        public int score;
+        public String evidence;
+        public String set;
+        @JsonIgnore
+        transient String pair;
+        @JsonIgnore
+        transient boolean truth;
+        @JsonIgnore
+        transient String original;
+        /** Fingerprint of the body without the payload; equal ones mean the server answered the same thing. */
+        @JsonIgnore
+        transient String bodyKey;
         @JsonIgnore
         public transient String resultFile;
+
+        void drop(String name, int points) {
+            if (!signals.remove(name)) return;
+            score = Math.max(0, score - points);
+            if (score == 0) evidence = null;
+        }
+
+        void signal(String name, int points, String why) {
+            if (signals.contains(name)) return;
+            signals.add(name);
+            if (points >= score) evidence = why;
+            score += points;
+        }
     }
 
     public synchronized void addResult(Result r) {
@@ -103,6 +134,8 @@ public class FuzzJob {
         o.put("host", host);
         o.put("path", path);
         o.put("mode", mode);
+        o.put("engine", engine);
+        o.put("interesting", results.stream().filter(r -> r.score > 0).count());
         o.set("points", Json.valueToTree(points));
         o.put("payloadCount", payloadCount);
         o.put("total", total);
@@ -130,10 +163,12 @@ public class FuzzJob {
         ArrayNode arr = o.putArray("items");
         String needle = q == null ? null : q.toLowerCase();
         int shown = 0, eligible = 0;
-        for (Result r : results) {
+        List<Result> ordered = new ArrayList<>(results);
+        if (results.stream().anyMatch(r -> r.score > 0)) ordered.sort(java.util.Comparator.comparingInt((Result r) -> r.score).reversed());
+        for (Result r : ordered) {
             if (onlyMatched && !r.matched) continue;
             if (needle != null && !needle.isBlank()) {
-                String hay = (r.payload + " " + r.status + " " + r.length + " " + r.url + " " + r.tags).toLowerCase();
+                String hay = (r.payload + " " + r.status + " " + r.length + " " + r.url + " " + r.tags + " " + r.signals).toLowerCase();
                 if (!hay.contains(needle)) continue;
             }
             eligible++;

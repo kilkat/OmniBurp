@@ -13,6 +13,7 @@ import java.util.TreeSet;
 /** A templated API operation (method + origin + path template) aggregated across observed calls. */
 public class Endpoint {
     public static final int MAX_SAMPLES = 5;
+    public static final int MAX_MESSAGES = 100;
 
     public String id;
     public String method;
@@ -21,6 +22,10 @@ public class Endpoint {
     public int port;
     public String origin;
     public String path;                    // template, e.g. /users/{userId}
+    /** What this traffic is: api, graphql, soap, page, static, preflight, stream or websocket. */
+    public String kind = "api";
+    /** Operation multiplexed over the URL (GraphQL operation, SOAP action, WebForms postback, WebSocket message type), or null. */
+    public String operation;
     public Map<String, Param> params = new LinkedHashMap<>();
     public String requestContentType;
     public ObjectNode requestSchema;
@@ -39,6 +44,8 @@ public class Endpoint {
     /** Content traits found while recording (jwt, serialized, encoded); merged into flags. */
     public Set<String> traits = new TreeSet<>();
     public List<Sample> samples = new ArrayList<>();
+    /** Latest WebSocket messages, both directions (websocket endpoints only). */
+    public List<WsMessage> messages = new ArrayList<>();
 
     /** Per-status response aggregate. */
     public static class ResponseInfo {
@@ -61,6 +68,15 @@ public class Endpoint {
         return samples.isEmpty() ? null : samples.get(samples.size() - 1);
     }
 
+    /** Path plus the multiplexed operation, for labels. */
+    public String display() {
+        return operation == null ? path : path + " · " + operation;
+    }
+
+    public boolean webSocket() {
+        return "websocket".equals(kind);
+    }
+
     public Endpoint copy(boolean withSamples) {
         Endpoint e = new Endpoint();
         e.id = id;
@@ -70,6 +86,8 @@ public class Endpoint {
         e.port = port;
         e.origin = origin;
         e.path = path;
+        e.kind = kind;
+        e.operation = operation;
         params.forEach((k, v) -> e.params.put(k, v.copy()));
         e.requestContentType = requestContentType;
         e.requestSchema = requestSchema == null ? null : requestSchema.deepCopy();
@@ -92,7 +110,10 @@ public class Endpoint {
         e.external = external;
         e.flags = new TreeSet<>(flags);
         e.traits = new TreeSet<>(traits);
-        if (withSamples) e.samples = new ArrayList<>(samples);
+        if (withSamples) {
+            e.samples = new ArrayList<>(samples);
+            e.messages = new ArrayList<>(messages);
+        }
         return e;
     }
 }

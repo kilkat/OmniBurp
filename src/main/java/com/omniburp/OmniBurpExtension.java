@@ -29,7 +29,12 @@ public class OmniBurpExtension implements BurpExtension {
         OmniBurpCore core = new OmniBurpCore("burp", store, new MontoyaHttpSender(api), () -> burpOptions(api),
                 api.logging()::logToOutput);
         TrafficCollector collector = new TrafficCollector(api, core.repo);
+        api.proxy().registerRequestHandler(collector);
         api.proxy().registerResponseHandler(collector);
+        api.proxy().registerWebSocketCreationHandler(collector);
+        api.scope().registerScopeChangeHandler(change -> collector.scopeChanged());
+        core.historyImport = () -> collector.requestImport(true);
+        collector.requestImport(false);   // traffic already in the project
 
         String url;
         try {

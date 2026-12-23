@@ -11,6 +11,9 @@ import com.omniburp.model.Endpoint;
 import com.omniburp.model.Header;
 import com.omniburp.model.Param;
 import com.omniburp.model.ParamLocation;
+import com.omniburp.model.WsMessage;
+import com.omniburp.net.BodyFormat;
+import com.omniburp.net.WsExchange;
 import com.omniburp.net.RawRequest;
 import com.omniburp.util.Json;
 import com.omniburp.util.Text;
@@ -28,6 +31,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -40,6 +44,11 @@ public class ApiRepository {
     private static final int MAX_CALLS = 20000;
     private static final int MAX_VALUE_INDEX = 50000;
     private static final int MAX_BODY = 64 * 1024;
+    /** Requests are replayed, so they are kept (almost) whole; large uploads have their file contents shortened first. */
+    private static final int MAX_REQUEST = 512 * 1024;
+    private static final int MAX_OPERATIONS = 200;
+    /** WebSocket keep-alives: recorded in the message log, never used as a test message. */
+    private static final Pattern HEARTBEAT = Pattern.compile("(?i)^(\\d?|ping|pong|\\{\\s*\"(type|event|op|action)\"\\s*:\\s*\"(ping|pong|heartbeat)\"[^{}]*\\})$");
 
     private static final Pattern STATIC_EXT = Pattern.compile(
             "(?i).*\\.(js|mjs|css|png|jpe?g|gif|svg|ico|webp|avif|bmp|woff2?|ttf|otf|eot|map|mp4|webm|mp3|wav|ogg|pdf|zip|gz)$");
@@ -48,7 +57,8 @@ public class ApiRepository {
             "content-type", "cookie", "origin", "referer", "cache-control", "pragma", "upgrade-insecure-requests",
             "if-none-match", "if-modified-since", "if-match", "if-unmodified-since", "dnt", "priority", "te",
             "authorization", "proxy-authorization", "keep-alive", "x-requested-with", "range", "via",
-            "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", TOOL_HEADER.toLowerCase(Locale.ROOT));
+            "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "upgrade", TOOL_HEADER.toLowerCase(Locale.ROOT),
+            WsExchange.PRELUDE_HEADER.toLowerCase(Locale.ROOT));
     private static final Pattern NOISE_COOKIE = Pattern.compile("(?i)^(_ga.*|_gid|_gat.*|_fbp|_fbc|_gcl.*|_hj.*|__utm.*|ajs_.*|amplitude.*|mp_.*|_clck|_clsk|optimizely.*|__cf_bm|cf_clearance)$");
     // ASP.NET WebForms postback plumbing — framework state, not application parameters worth fuzzing.
     private static final Pattern NOISE_PARAM = Pattern.compile("(?i)^(__VIEWSTATE.*|__EVENTVALIDATION|__EVENTTARGET|__EVENTARGUMENT|__LASTFOCUS|__ASYNCPOST|__SCROLLPOSITION[XY])$");
@@ -98,7 +108,23 @@ public class ApiRepository {
     private long exchangeCount;
     private long pageCount;
     private long ignoredCount;
+    private long outOfScopeCount;
+    private long droppedCount;
+    private final Map<String, Integer> operationsPerUrl = new HashMap<>();
+    private volatile Supplier<String> captureMode = () -> "scope";
+    /** Whether Burp's target scope has any include rule; null when unknown (DevServer / tests). */
+    private volatile Boolean scopeDefined;
     private volatile int ownPort = -1;
+
+    public void setCaptureMode(Supplier<String> mode) {
+        this.captureMode = mode;
+    }
+
+    public void setScopeDefined(Boolean defined) {
+        if (java.util.Objects.equals(scopeDefined, defined)) return;
+        this.scopeDefined = defined;
+        version.incrementAndGet();
+    }
 
     public void setOwnPort(int port) {
         this.ownPort = port;
@@ -142,6 +168,29 @@ public class ApiRepository {
         return Kind.API;
     }
 
+    /** Traffic kind shown in the dashboard; finer than {@link #classify}, which decides what an unscoped capture keeps. */
+    static String kindOf(ObservedExchange ex, String operation) {
+        if ("websocket".equalsIgnoreCase(ex.requestHeader("Upgrade"))) return "websocket";
+        if ("OPTIONS".equalsIgnoreCase(ex.method)) return "preflight";
+        String ct = Text.nz(ex.responseHeader("Content-Type")).toLowerCase(Locale.ROOT);
+        if (ct.contains("event-stream") || Text.nz(ex.requestHeader("Accept")).contains("event-stream")) return "stream";
+        if (operation != null && operation.matches("(query|mutation|subscription)\\b.*")
+                || ex.path().toLowerCase(Locale.ROOT).matches(".*/graphi?ql/?$")) return "graphql";
+        if (ex.requestHeader("SOAPAction") != null || (BodyFormat.of(ex.requestHeader("Content-Type"), ex.requestBody) == BodyFormat.Type.XML
+                && ex.requestBody.contains("Envelope"))) return "soap";
+        return switch (classify(ex)) {
+            case PAGE -> "page";
+            case API -> "api";
+            case STATIC -> {
+                // generated images, downloads and JSONP are served as "static" types but take input
+                boolean mutating = !"GET".equalsIgnoreCase(ex.method) && !"HEAD".equalsIgnoreCase(ex.method);
+                boolean file = STATIC_EXT.matcher(ex.path()).matches();
+                boolean input = ex.query() != null || !PathTemplater.template(ex.path()).vars().isEmpty();
+                yield mutating || (!file && input) ? "api" : "static";
+            }
+        };
+    }
+
     /** Records an exchange. Returns true if it changed the repository. */
     public synchronized boolean record(ObservedExchange ex) {
         if (ex == null || ex.host == null) return false;
@@ -150,14 +199,74 @@ public class ApiRepository {
             return false;
         }
         if (ownPort > 0 && ex.port == ownPort && isLoopback(ex.host)) return false;
-        if ("OPTIONS".equalsIgnoreCase(ex.method) || "CONNECT".equalsIgnoreCase(ex.method)) return false;
+        if ("CONNECT".equalsIgnoreCase(ex.method)) return false;
+        return store(ex, null) != null;
+    }
 
-        Kind kind = classify(ex);
-        if (kind == Kind.STATIC) {
-            ignoredCount++;
-            return false;
+    /**
+     * Records a WebSocket handshake ({@code message} null) or one client message on it. Messages are grouped by their type, and
+     * the ones sent earlier on the connection are kept with the sample so it can be replayed in the same state.
+     * Returns the endpoint id, or null when the traffic is not collected.
+     */
+    public synchronized String recordWebSocket(ObservedExchange handshake, String message, List<String> prelude, long ts) {
+        if (handshake.requestHeader(TOOL_HEADER) != null) return null;
+        ObservedExchange ex = new ObservedExchange();
+        ex.scheme = handshake.scheme;
+        ex.host = handshake.host;
+        ex.port = handshake.port;
+        ex.method = "GET";
+        ex.target = handshake.target;
+        ex.inScope = handshake.inScope;
+        ex.timestamp = ts;
+        ex.status = message == null ? 101 : 200;
+        ex.requestHeaders = new ArrayList<>(handshake.requestHeaders);
+        if (ex.requestHeader("Upgrade") == null) ex.header("Upgrade", "websocket");
+        if (message != null) {
+            if (prelude != null && !prelude.isEmpty()) ex.header(WsExchange.PRELUDE_HEADER, WsExchange.encodePrelude(prelude));
+            ex.requestBody = message;
         }
-        exchangeCount++;
+        return store(ex, message == null ? null : Operations.message(message));
+    }
+
+    public static boolean heartbeat(String message) {
+        return HEARTBEAT.matcher(message.trim()).matches();
+    }
+
+    /** Adds a message to a WebSocket endpoint's log; server messages also become the response of its latest sample. */
+    public synchronized void webSocketMessage(String endpointId, WsMessage m) {
+        Endpoint ep = endpoints.get(endpointId);
+        if (ep == null) return;
+        m.payload = Text.truncate(m.payload, MAX_BODY);
+        ep.messages.add(m);
+        while (ep.messages.size() > Endpoint.MAX_MESSAGES) ep.messages.remove(0);
+        ep.lastSeen = Math.max(ep.lastSeen, m.ts);
+        Endpoint.Sample s = ep.latest();
+        if (!m.client && !m.binary && !heartbeat(m.payload) && s != null && s.response.length() < MAX_BODY) {
+            s.response += (s.response.endsWith("\r\n\r\n") ? "" : "\n") + m.payload;
+            traits(ep, m.payload);
+        }
+        version.incrementAndGet();
+    }
+
+    /** Applies the capture policy and stores the exchange. Returns the endpoint id, "" for a logged page view, null if ignored. */
+    private String store(ObservedExchange ex, String messageType) {
+        String mode = captureMode.get();
+        boolean everything = "all".equals(mode) || ("scope".equals(mode) && Boolean.TRUE.equals(ex.inScope));
+        if ("scope".equals(mode) && Boolean.FALSE.equals(ex.inScope)) {
+            outOfScopeCount++;
+            return null;
+        }
+        boolean socket = "websocket".equalsIgnoreCase(ex.requestHeader("Upgrade"));
+        String operation = socket ? messageType : Operations.detect(ex);
+        String kindName = kindOf(ex, operation);
+        Kind kind = classify(ex);
+        if (!everything && !socket && (kind == Kind.STATIC || kindName.equals("preflight"))) {
+            ignoredCount++;
+            return null;
+        }
+        if (!ex.lateResponse) exchangeCount++;
+        String reqType = ex.requestHeader("Content-Type");
+        if (ex.requestBody != null && ex.requestBody.length() > MAX_BODY) ex.requestBody = BodyFormat.shrink(reqType, ex.requestBody, 2048);
         AuthDetector.AuthInfo auth = AuthDetector.detect(ex);
         String tag = auth.sessionTag();
         CallLog log = new CallLog();
@@ -171,22 +280,35 @@ public class ApiRepository {
         log.sessionTag = tag;
         log.status = ex.status;
 
-        if (kind == Kind.PAGE) {
-            pageCount++;
+        boolean page = kindName.equals("page");
+        if (page && !ex.lateResponse) pageCount++;
+        if (page && !everything) {
             log.kind = "page";
             addCall(log);
             version.incrementAndGet();
-            return true;
+            return "";
         }
 
         PathTemplater.Result tpl = PathTemplater.template(ex.path());
-        String id = Text.shortId(ex.method.toUpperCase(Locale.ROOT) + " " + ex.origin() + tpl.template());
+        String method = socket ? "WS" : ex.method.toUpperCase(Locale.ROOT);
+        String base = method + " " + ex.origin() + tpl.template();
+        String id = Text.shortId(operation == null ? base : base + " #" + operation);
         Endpoint ep = endpoints.get(id);
+        if (ep == null && operation != null && operationsPerUrl.merge(base, 1, Integer::sum) > MAX_OPERATIONS) {
+            operation = null;    // the "operation" is really data; stop splitting this URL
+            id = Text.shortId(base);
+            ep = endpoints.get(id);
+        }
         if (ep == null) {
-            if (endpoints.size() >= MAX_ENDPOINTS) return false;
+            if (endpoints.size() >= MAX_ENDPOINTS && !evictStatic()) {
+                droppedCount++;
+                return null;
+            }
             ep = new Endpoint();
             ep.id = id;
-            ep.method = ex.method.toUpperCase(Locale.ROOT);
+            ep.method = method;
+            ep.kind = kindName;
+            ep.operation = operation;
             ep.scheme = ex.scheme;
             ep.host = ex.host;
             ep.port = ex.port;
@@ -194,6 +316,20 @@ public class ApiRepository {
             ep.path = tpl.template();
             ep.firstSeen = ex.timestamp;
             endpoints.put(id, ep);
+        }
+        if ((ep.kind.equals("page") || ep.kind.equals("static")) && !page && !kindName.equals("static")) ep.kind = kindName;
+        if (ex.lateResponse && !ep.samples.isEmpty()) {
+            // the request is already on record: only complete it
+            Endpoint.Sample pending = null;
+            for (Endpoint.Sample x : ep.samples) if (x.status == 0 && x.url.equals(ex.url())) pending = x;
+            if (pending != null) {
+                pending.status = ex.status;
+                pending.response = Text.truncate(ex.rawResponse(), MAX_BODY);
+            }
+            ep.responses.remove("0");
+            recordResponse(ep, ex, tag);
+            version.incrementAndGet();
+            return id;
         }
         ep.hits++;
         ep.lastSeen = Math.max(ep.lastSeen, ex.timestamp);
@@ -235,16 +371,29 @@ public class ApiRepository {
         s.url = ex.url();
         s.status = ex.status;
         s.sessionTag = tag;
-        s.request = Text.truncate(ex.rawRequest(), MAX_BODY);
-        s.response = Text.truncate(ex.rawResponse(), MAX_BODY);
+        s.request = Text.truncate(ex.rawRequest(), MAX_REQUEST);
+        s.response = ex.status == 0 ? "" : Text.truncate(ex.rawResponse(), MAX_BODY);
         ep.samples.add(s);
         while (ep.samples.size() > Endpoint.MAX_SAMPLES) ep.samples.remove(0);
 
-        log.kind = "api";
+        log.kind = page ? "page" : socket ? "websocket" : "api";
         log.endpointId = id;
-        addCall(log);
+        if (!ep.kind.equals("static") && !ep.kind.equals("preflight")) addCall(log);
         version.incrementAndGet();
-        return true;
+        return id;
+    }
+
+    /** Makes room for a new endpoint by forgetting the oldest static asset or preflight. */
+    private boolean evictStatic() {
+        Iterator<Endpoint> it = endpoints.values().iterator();
+        while (it.hasNext()) {
+            String k = it.next().kind;
+            if (k.equals("static") || k.equals("preflight")) {
+                it.remove();
+                return true;
+            }
+        }
+        return false;
     }
 
     private void recordBody(Endpoint ep, ObservedExchange ex, String tag) {
@@ -252,12 +401,24 @@ public class ApiRepository {
         if (body == null || body.isEmpty()) return;
         String ct = Text.nz(ex.requestHeader("Content-Type")).toLowerCase(Locale.ROOT);
         if (ep.requestContentType == null && !ct.isEmpty()) ep.requestContentType = ct.split(";")[0].trim();
-        JsonNode json = Json.tryTree(body);
+        JsonNode json = BodyFormat.json(body);
+        BodyFormat.Type type = BodyFormat.of(ex.requestHeader("Content-Type"), body);
         if (json != null) {
             ObjectNode schema = SchemaInferer.infer(json);
             ep.requestSchema = SchemaInferer.merge(ep.requestSchema, schema);
             if (ep.requestContentType == null) ep.requestContentType = "application/json";
             collectLeaves(json, "", ep, tag, 0);
+        } else if (type == BodyFormat.Type.MULTIPART || type == BodyFormat.Type.XML) {
+            List<String[]> pairs = new ArrayList<>();
+            for (BodyFormat.Field f : BodyFormat.fields(ex.requestHeader("Content-Type"), body)) {
+                pairs.add(new String[]{f.name(), f.value()});
+                observe(ep, ParamLocation.BODY, f.name(), f.value(), tag);
+            }
+            if (type == BodyFormat.Type.MULTIPART) {
+                pairs.removeIf(p -> p[0].endsWith("@filename"));
+                pairs.forEach(p -> p[0] = p[0].replace("@content", ""));
+                ep.requestSchema = SchemaInferer.merge(ep.requestSchema, SchemaInferer.fromPairs(pairs));
+            }
         } else if (ct.contains("x-www-form-urlencoded") || (ct.isEmpty() && body.contains("="))) {
             List<String[]> pairs = new ArrayList<>();
             for (String[] p : RawRequest.parsePairs(body.trim())) {
@@ -415,6 +576,20 @@ public class ApiRepository {
         return s == null ? Set.of() : Set.copyOf(s);
     }
 
+    /** Id-like values of the same type as {@code value} seen in traffic, the ones from several or other sessions included. */
+    public synchronized List<String> similarValues(String value, int max) {
+        List<String> out = new ArrayList<>();
+        Set<String> own = valueSessions.getOrDefault(value, Set.of());
+        for (var e : valueSessions.entrySet()) {
+            String v = e.getKey();
+            boolean same = Text.isInteger(value) ? Text.isInteger(v) && Math.abs(v.length() - value.length()) <= 1
+                    : Text.isUuid(value) ? Text.isUuid(v) : Text.isEmail(value) ? Text.isEmail(v) : Text.isHexId(value) && Text.isHexId(v);
+            if (same && !v.equals(value) && !own.containsAll(e.getValue())) out.add(v);
+            if (out.size() >= max) break;
+        }
+        return out;
+    }
+
     private void addCall(CallLog log) {
         calls.addLast(log);
         while (calls.size() > MAX_CALLS) calls.removeFirst();
@@ -457,9 +632,12 @@ public class ApiRepository {
         calls.clear();
         valueSessions.clear();
         tokens.clear();
+        operationsPerUrl.clear();
         exchangeCount = 0;
         pageCount = 0;
         ignoredCount = 0;
+        outOfScopeCount = 0;
+        droppedCount = 0;
         version.incrementAndGet();
     }
 
@@ -513,6 +691,11 @@ public class ApiRepository {
         o.put("exchanges", exchangeCount);
         o.put("pages", pageCount);
         o.put("ignored", ignoredCount);
+        o.put("outOfScope", outOfScopeCount);
+        o.put("dropped", droppedCount);
+        o.put("captureMode", captureMode.get());
+        if (scopeDefined != null) o.put("scopeDefined", scopeDefined);
+        Map<String, Integer> kinds = new TreeMap<>();
         Map<String, Integer> hosts = new TreeMap<>();
         Map<String, Integer> statuses = new TreeMap<>();
         Map<String, Integer> methods = new TreeMap<>();
@@ -521,6 +704,7 @@ public class ApiRepository {
         for (Endpoint e : eps) {
             hosts.merge(e.host, e.hits, Integer::sum);
             methods.merge(e.method, 1, Integer::sum);
+            kinds.merge(e.kind, 1, Integer::sum);
             e.responses.forEach((k, v) -> statuses.merge(k, v.count, Integer::sum));
             for (String f : e.flags) flags.merge(f, 1, Integer::sum);
         }
@@ -528,6 +712,7 @@ public class ApiRepository {
         o.set("statuses", Json.valueToTree(statuses));
         o.set("methods", Json.valueToTree(methods));
         o.set("flags", Json.valueToTree(flags));
+        o.set("kinds", Json.valueToTree(kinds));
         var recent = o.putArray("recent");
         Iterator<CallLog> it = calls.descendingIterator();
         int n = 0;

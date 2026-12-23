@@ -157,3 +157,14 @@ textarea.mono { font-family: var(--ob-mono); font-size: .78rem; }
 .flag-jwt { background: #ae3ec9 !important; }
 .flag-serialized { background: #c92a2a !important; }
 .flag-encoded { background: #0b7285 !important; }
+
+/* traffic kinds, operations, WebSocket messages */
+.kind-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.kind-chips:empty { display: none; }
+.kind-chip { border: 1px solid var(--bs-border-color); background: transparent; color: var(--bs-secondary-color); border-radius: 999px; padding: 1px 10px; font-size: .75rem; line-height: 1.6; }
+.kind-chip.on { color: var(--bs-body-color); background: var(--bs-tertiary-bg); }
+button.kind-chip:not(.on) { text-decoration: line-through; }
+.table td .op-badge { display: table; margin-top: 2px; }
+.op-badge { background: var(--bs-tertiary-bg); color: var(--bs-body-color); border: 1px solid var(--bs-border-color); font-weight: 500; }
+.m-WS { background: #7048e8; color: #fff; }
+.ws-msg { margin-bottom: 8px; }

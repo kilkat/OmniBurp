@@ -344,6 +344,39 @@
     'Java launcher (for ysoserial; empty = this JVM / PATH)': 'Java 실행기 (ysoserial용, 비우면 이 JVM / PATH)',
     'Python interpreter': 'Python 인터프리터',
     'Settings saved': '설정을 저장했습니다',
-    'host (no referer)': '호스트 (리퍼러 없음)'
+    'host (no referer)': '호스트 (리퍼러 없음)',
+
+    // traffic kinds & capture
+    'graphql': 'GraphQL', 'soap': 'SOAP', 'websocket': 'WebSocket', 'stream': '스트림', 'static': '정적 파일', 'preflight': '프리플라이트',
+    'Search host / path': '호스트 / 경로 검색',
+    'External': '외부',
+    'select visible': '보이는 항목 선택',
+    'clear': '해제',
+    'No endpoints collected yet — browse the target through Burp.': '수집된 엔드포인트가 없습니다. Burp 프록시를 켜고 대상을 탐색하세요.',
+    '{a} selected · {b}/{c} shown': '{a}개 선택 · {b}/{c}개 표시',
+    'Messages': '메시지', 'client': '클라이언트', 'server': '서버', 'binary (hex)': '바이너리 (hex)',
+    'Import proxy history': '프록시 기록 가져오기',
+    'Importing the proxy history…': '프록시 기록을 가져오는 중입니다…',
+    'Collects matching messages already in Burp → Proxy → HTTP / WebSockets history.': 'Burp → Proxy → HTTP / WebSockets history에 이미 있는 메시지 중 조건에 맞는 것을 수집합니다.',
+    'Collecting every request, in scope or not.': '스코프와 관계없이 모든 요청을 수집합니다.',
+    'Collecting API-like calls only, in scope or not.': '스코프와 관계없이 API 형태의 호출만 수집합니다.',
+    "Collecting everything inside Burp's target scope.": 'Burp 타깃 스코프에 포함된 모든 통신을 수집합니다.',
+    '{n} out-of-scope message(s) skipped.': '스코프 밖 메시지 {n}개는 제외했습니다.',
+    'No target scope is set in Burp, so only API-like calls are collected. Set a scope to collect everything in it.':
+      'Burp에 타깃 스코프가 없어 API 형태의 호출만 수집합니다. 스코프를 지정하면 그 안의 모든 통신을 수집합니다.',
+    'Traffic collection': '트래픽 수집',
+    "Everything in Burp's target scope (recommended)": 'Burp 타깃 스코프 안의 모든 통신 (권장)',
+    'Everything, regardless of scope': '스코프와 관계없이 모든 통신',
+    'API-like calls only, regardless of scope': '스코프와 관계없이 API 형태의 호출만',
+    'Pages, uploads, SOAP, GraphQL, streams, WebSocket messages, preflights and static files are all collected in the first two modes. While no scope is set, the first mode collects API-like calls only.':
+      '앞의 두 모드는 페이지, 업로드, SOAP, GraphQL, 스트림, WebSocket 메시지, 프리플라이트, 정적 파일을 모두 수집합니다. 스코프가 없는 동안 첫 번째 모드는 API 형태의 호출만 수집합니다.',
+
+    // smart fuzz
+    'Smart': '스마트',
+    'Signals': '신호',
+    'built-in engine': '내장 엔진',
+    'Smart payloads run one point at a time.': '스마트 페이로드는 한 번에 한 지점씩 실행합니다.',
+    'Payloads are chosen per insertion point from its name, value and type, encoded for their position, and every response is compared with the original one. Tick sets to override the choice.':
+      '삽입 지점의 이름, 값, 타입에 맞는 페이로드를 골라 위치에 맞게 인코딩하고, 모든 응답을 원본 응답과 비교합니다. 직접 고르려면 세트를 체크하세요.'
   };
 })();

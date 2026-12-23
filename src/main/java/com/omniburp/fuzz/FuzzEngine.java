@@ -5,7 +5,11 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.collect.ApiRepository;
 import com.omniburp.model.Endpoint;
+import com.omniburp.net.HttpSender;
 import com.omniburp.net.RawRequest;
+import com.omniburp.net.RawResponse;
+import com.omniburp.scan.Probes;
+import com.omniburp.scan.ScanContext;
 import com.omniburp.settings.AppSettings;
 import com.omniburp.tools.Procs;
 import com.omniburp.tools.Toolchain;
@@ -27,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,14 +47,18 @@ public class FuzzEngine {
     public static final String RESULT_SPLIT = "---- ↑ Request ---- Response ↓ ----";
     private static final int MAX_JOBS = 40;
     private static final long MAX_TOTAL = 1_000_000;
+    /** The native engine keeps every response for analysis, so it is meant for focused runs. */
+    private static final int MAX_NATIVE = 20_000;
 
     private final ApiRepository repo;
     private final AppSettings settings;
     private final Toolchain toolchain;
     private final Map<String, FuzzJob> jobs = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final HttpSender sender;
     private final ExecutorService pool;
 
-    public FuzzEngine(ApiRepository repo, AppSettings settings, Toolchain toolchain) {
+    public FuzzEngine(ApiRepository repo, AppSettings settings, Toolchain toolchain, HttpSender sender) {
+        this.sender = sender;
         this.repo = repo;
         this.settings = settings;
         this.toolchain = toolchain;
@@ -90,9 +99,12 @@ public class FuzzEngine {
         req.rules.validate();
         String mode = req.mode == null ? "sniper" : req.mode.toLowerCase(Locale.ROOT);
         if (!Set.of("sniper", "clusterbomb", "pitchfork").contains(mode)) throw new IllegalArgumentException("Unknown mode " + req.mode);
-        List<String> payloads = PayloadGenerator.generate(req.payload == null ? new PayloadSpec() : req.payload);
-        Path ffuf = toolchain.ffuf().orElseThrow(() -> new IllegalStateException(
-                "ffuf not found. Install it from Settings (go install " + Toolchain.FFUF_MODULE + ") or set its path."));
+        PayloadSpec spec = req.payload == null ? new PayloadSpec() : req.payload;
+        boolean smart = "SMART".equalsIgnoreCase(spec.type);
+        boolean perPoint = smart || (req.pointPayloads != null && !req.pointPayloads.isEmpty());
+        if (perPoint && !mode.equals("sniper")) throw new IllegalArgumentException("Smart payloads run in sniper mode (one point at a time)");
+        List<String> payloads = perPoint ? List.of() : PayloadGenerator.generate(spec);
+        Optional<Path> ffuf = toolchain.ffuf();
 
         List<FuzzJob> created = new ArrayList<>();
         for (String id : req.endpointIds) {
@@ -107,7 +119,8 @@ public class FuzzEngine {
             job.path = ep.path;
             job.label = ep.method + " " + ep.host + ep.path;
             job.mode = pts.size() <= 1 ? "sniper" : mode;
-            job.payloadCount = payloads.size();
+            Map<InsertionPoint, List<SmartPayloads.Probe>> probes = perPoint ? probes(req, spec, smart, pts) : Map.of();
+            job.payloadCount = perPoint ? probes.values().stream().mapToInt(List::size).sum() : payloads.size();
             job.sessionTag = ep.latest() == null ? null : ep.latest().sessionTag;
             job.proxy = settings.proxyUrl();
             for (InsertionPoint p : pts) job.points.add(p.label());
@@ -119,14 +132,18 @@ public class FuzzEngine {
                 created.add(job);
                 continue;
             }
-            job.total = switch (job.mode) {
+            job.total = perPoint ? job.payloadCount : switch (job.mode) {
                 case "clusterbomb" -> (long) Math.min(Long.MAX_VALUE / 2, Math.pow(payloads.size(), pts.size()));
                 case "pitchfork" -> payloads.size();
                 default -> (long) payloads.size() * pts.size();
             };
-            if (job.total > MAX_TOTAL) {
+            boolean nativeRun = perPoint || ep.webSocket() || ffuf.isEmpty();
+            job.engine = nativeRun ? "native" : "ffuf";
+            long limit = nativeRun ? MAX_NATIVE : MAX_TOTAL;
+            if (job.total > limit || job.total == 0) {
                 job.status = "failed";
-                job.error = "Job would send " + job.total + " requests (limit " + MAX_TOTAL + "); reduce payloads or points";
+                job.error = job.total == 0 ? "No payload applies to the selected insertion points" : "Job would send " + job.total + " requests (limit " + limit + "); reduce payloads or points"
+                        + (ffuf.isEmpty() && !ep.webSocket() && !perPoint ? ", or install ffuf from Settings (go install " + Toolchain.FFUF_MODULE + ")" : "");
                 job.finishedAt = System.currentTimeMillis();
                 put(job);
                 created.add(job);
@@ -137,7 +154,12 @@ public class FuzzEngine {
             created.add(job);
             int threads = req.threads != null ? req.threads : settings.get().threads;
             int rate = req.rate != null ? req.rate : settings.get().rate;
-            pool.submit(() -> run(job, ep, pts, payloads, req.rules, ffuf, threads, rate));
+            if (nativeRun) {
+                if (ffuf.isEmpty() && !perPoint && !ep.webSocket()) job.warn("ffuf is not installed; using the built-in engine.");
+                pool.submit(() -> runNative(job, ep, pts, probes, payloads, req.rules, perPoint || req.encode, threads, rate));
+            } else {
+                pool.submit(() -> run(job, ep, pts, payloads, req.rules, ffuf.get(), threads, rate));
+            }
         }
         if (created.isEmpty()) throw new IllegalArgumentException("No matching endpoints");
         return created;
@@ -207,6 +229,7 @@ public class FuzzEngine {
                 String tpl = InsertionPoints.render(base, pts, markers::get, "ffuf");
                 runFfuf(job, ffuf, tpl, proto, words, kw, job.mode, "multi", rules, payloadSet, threads, rate, s, 0);
             }
+            FuzzAnalyzer.finish(job);
             finishWarnings(job, s);
             job.status = job.cancelled ? "cancelled" : (job.status.equals("failed") ? "failed" : "done");
         } catch (Throwable t) {
@@ -216,6 +239,185 @@ public class FuzzEngine {
             job.finishedAt = System.currentTimeMillis();
             job.process = null;
         }
+    }
+
+    // ------------------------------------------------------------------ native engine
+
+    private Map<InsertionPoint, List<SmartPayloads.Probe>> probes(FuzzRequest req, PayloadSpec spec, boolean smart, List<InsertionPoint> pts) {
+        Map<InsertionPoint, List<SmartPayloads.Probe>> out = new LinkedHashMap<>();
+        List<String> shared = !smart && (!Text.blank(spec.custom) || !spec.wordlists.isEmpty()) ? PayloadGenerator.generate(spec) : List.of();
+        for (InsertionPoint p : pts) {
+            List<SmartPayloads.Probe> l = new ArrayList<>();
+            List<String> own = req.pointPayloads == null ? null : req.pointPayloads.get(p.key);
+            if (own != null) for (String v : own) l.add(SmartPayloads.Probe.of("custom", v));
+            for (String v : shared) l.add(SmartPayloads.Probe.of("custom", v));
+            if (smart) l.addAll(SmartPayloads.build(p, spec.sets, repo));
+            out.put(p, l);
+        }
+        return out;
+    }
+
+    private record Shot(List<InsertionPoint> points, List<String> values, SmartPayloads.Probe probe, String run) {}
+
+    private static List<Shot> shots(FuzzJob job, List<InsertionPoint> pts, Map<InsertionPoint, List<SmartPayloads.Probe>> probes, List<String> payloads) {
+        List<Shot> out = new ArrayList<>();
+        if (!probes.isEmpty()) {
+            probes.forEach((p, l) -> l.forEach(x -> out.add(new Shot(List.of(p), List.of(x.value()), x, p.label()))));
+        } else if (job.mode.equals("sniper")) {
+            for (InsertionPoint p : pts) for (String v : payloads) out.add(new Shot(List.of(p), List.of(v), null, p.label()));
+        } else if (job.mode.equals("pitchfork")) {
+            for (String v : payloads) out.add(new Shot(pts, Collections.nCopies(pts.size(), v), null, "multi"));
+        } else {
+            for (long i = 0; i < job.total; i++) {
+                List<String> vs = new ArrayList<>();
+                long n = i;
+                for (int k = 0; k < pts.size(); k++) {
+                    vs.add(payloads.get((int) (n % payloads.size())));
+                    n /= payloads.size();
+                }
+                out.add(new Shot(pts, vs, null, "multi"));
+            }
+        }
+        return out;
+    }
+
+    /** Sends every request through OmniBurp's own sender, keeping bodies for {@link FuzzAnalyzer}. */
+    private void runNative(FuzzJob job, Endpoint ep, List<InsertionPoint> pts, Map<InsertionPoint, List<SmartPayloads.Probe>> probes,
+                           List<String> payloads, MatchRules rules, boolean encode, int threads, int rate) {
+        if (job.cancelled) {
+            job.status = "cancelled";
+            return;
+        }
+        job.status = "running";
+        job.startedAt = System.currentTimeMillis();
+        ExecutorService workers = null;
+        try {
+            job.workDir = Files.createTempDirectory("omniburp-fuzz-" + job.id);
+            Path outDir = job.workDir.resolve("responses-0");
+            Files.createDirectories(outDir);
+            RawRequest base = InsertionPoints.baseRequest(ep);
+            HttpSender.Target target = ScanContext.target(ep);
+            RawResponse baseline = null;
+            String untouched = InsertionPoints.render(base, List.of(), null, "fuzz");
+            // twice: the first request often pays for connection setup, which would hide time-based differences
+            for (int i = 0; i < 2 && !job.cancelled; i++) baseline = send(target, untouched);
+            if (baseline != null) {
+                FuzzJob.Result b = new FuzzJob.Result();
+                measure(b, baseline);
+                b.run = "baseline";
+                job.baseline = b;
+            }
+            RawResponse reference = baseline;
+            List<Shot> shots = shots(job, pts, probes, payloads);
+            boolean explicit = !Text.blank(rules.matchStatus) || !Text.blank(rules.matchSize) || !Text.blank(rules.matchRegex);
+            AtomicInteger next = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            String[] lastError = new String[1];
+            long started = System.nanoTime();
+            int n = Math.max(1, Math.min(ep.webSocket() ? 8 : 32, Math.min(threads, shots.size())));
+            workers = Executors.newFixedThreadPool(n, r -> {
+                Thread t = new Thread(r, "omniburp-fuzz-send");
+                t.setDaemon(true);
+                return t;
+            });
+            for (int w = 0; w < n; w++) {
+                workers.submit(() -> {
+                    int i;
+                    while (!job.cancelled && (i = next.getAndIncrement()) < shots.size()) {
+                        Shot s = shots.get(i);
+                        try {
+                            if (rate > 0) {
+                                long due = started + i * 1_000_000_000L / rate - System.nanoTime();
+                                if (due > 0) Thread.sleep(due / 1_000_000, (int) (due % 1_000_000));
+                            }
+                            fire(job, base, target, s, rules, explicit, encode, reference, outDir, i);
+                        } catch (InterruptedException e) {
+                            return;
+                        } catch (Exception e) {
+                            errors.incrementAndGet();
+                            lastError[0] = e.getClass().getSimpleName() + ": " + e.getMessage();
+                        }
+                        synchronized (job) {
+                            job.sent++;
+                        }
+                    }
+                });
+            }
+            workers.shutdown();
+            while (!workers.awaitTermination(200, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                if (job.cancelled) workers.shutdownNow();
+            }
+            FuzzAnalyzer.finish(job);
+            if (!explicit) {
+                synchronized (job) {
+                    job.matched = 0;
+                    for (FuzzJob.Result r : job.results) {
+                        r.matched = r.score > 0;
+                        if (r.matched) job.matched++;
+                    }
+                }
+            }
+            if (errors.get() > 0) job.warn(errors.get() + " request(s) got no response. Last error: " + lastError[0]);
+            if (job.results.isEmpty() && !job.cancelled) throw new IllegalStateException(lastError[0] == null ? "No responses" : "No responses — " + lastError[0]);
+            job.status = job.cancelled ? "cancelled" : "done";
+        } catch (Throwable t) {
+            job.status = job.cancelled ? "cancelled" : "failed";
+            job.error = t.getMessage() == null ? t.toString() : t.getMessage();
+        } finally {
+            if (workers != null) workers.shutdownNow();
+            job.finishedAt = System.currentTimeMillis();
+        }
+    }
+
+    private RawResponse send(HttpSender.Target target, String rendered) throws Exception {
+        long t0 = System.nanoTime();
+        RawResponse r = sender.send(target, RawRequest.parse(rendered).toRaw());
+        if (r.durationMs == 0) r.durationMs = (System.nanoTime() - t0) / 1_000_000;
+        return r;
+    }
+
+    private void fire(FuzzJob job, RawRequest base, HttpSender.Target target, Shot s, MatchRules rules, boolean explicit, boolean encode,
+                      RawResponse baseline, Path outDir, int index) throws Exception {
+        String raw = InsertionPoints.render(base, s.points, p -> {
+            String v = s.values.get(s.points.indexOf(p));
+            return encode ? Probes.encode(base, p, v) : v;
+        }, "fuzz");
+        RawResponse resp = send(target, raw);
+        FuzzJob.Result r = new FuzzJob.Result();
+        measure(r, resp);
+        r.run = s.run;
+        r.url = target.baseUrl() + RawRequest.parse(raw).target;
+        for (int k = 0; k < s.points.size(); k++) r.payload.put(s.points.get(k).label(), s.values.get(k));
+        r.original = s.points.get(0).original;
+        if (s.probe != null) {
+            r.set = s.probe.set();
+            r.pair = s.probe.pair();
+            r.truth = s.probe.truth();
+        }
+        if (filtered(rules, r, resp.body)) return;
+        r.resultFile = index + ".txt";
+        Files.writeString(outDir.resolve(r.resultFile), RawRequest.parse(raw).toRaw() + "\n" + RESULT_SPLIT + "\n\n" + Text.truncate(resp.toRaw(), 300_000), StandardCharsets.UTF_8);
+        FuzzAnalyzer.inspect(r, resp, baseline, s.values.get(0), s.probe);
+        r.matched = explicit ? rules.matches(r.status, r.length, () -> resp.body) : r.score > 0;
+        tagCrossSession(job, r);
+        job.addResult(r);
+    }
+
+    private static boolean filtered(MatchRules rules, FuzzJob.Result r, String body) {
+        if (!Text.blank(rules.filterStatus) && MatchRules.inRanges(rules.filterStatus, r.status)) return true;
+        if (!Text.blank(rules.filterSize) && MatchRules.inRanges(rules.filterSize, r.length)) return true;
+        return !Text.blank(rules.filterRegex) && body != null && java.util.regex.Pattern.compile(rules.filterRegex).matcher(body).find();
+    }
+
+    private static void measure(FuzzJob.Result r, RawResponse resp) {
+        String b = resp.body == null ? "" : resp.body;
+        r.status = resp.status;
+        r.length = b.getBytes(StandardCharsets.UTF_8).length;
+        r.words = b.chars().filter(c -> c == ' ').count() + 1;
+        r.lines = b.chars().filter(c -> c == '\n').count() + 1;
+        r.contentType = resp.header("Content-Type");
+        r.redirect = resp.header("Location");
+        r.durationMs = resp.durationMs;
     }
 
     private void runFfuf(FuzzJob job, Path ffuf, String template, String proto, Path words, Map<String, String> keywords,

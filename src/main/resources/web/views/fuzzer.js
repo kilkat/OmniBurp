@@ -18,6 +18,7 @@
       minLength: Number(OB.$(root, '#fz-min').value || 1),
       maxLength: Number(OB.$(root, '#fz-max').value || 1),
       expression: OB.$(root, '#fz-expr').value,
+      sets: type === 'SMART' ? OB.$$(root, '.fz-set:checked').map((c) => c.value) : [],
     };
   }
 
@@ -32,7 +33,9 @@
 
   function syncPayloadType() {
     const type = OB.$(root, 'input[name="fz-ptype"]:checked').value;
-    ['DICTIONARY', 'BRUTE', 'EXPRESSION'].forEach((t) => { OB.$(root, '#fz-p-' + t).hidden = t !== type; });
+    ['DICTIONARY', 'BRUTE', 'EXPRESSION', 'SMART'].forEach((t) => { OB.$(root, '#fz-p-' + t).hidden = t !== type; });
+    if (type === 'SMART') OB.$(root, '#fz-mode').value = 'sniper';
+    renderPreview();
   }
 
   async function loadPoints(ids) {
@@ -81,13 +84,22 @@
     // regardless, so there is no reason to lock the control (previously it was disabled < 2 points).
     const n = chosenPoints.size;
     const mode = OB.$(root, '#fz-mode');
-    mode.disabled = n < 1;
+    const smart = OB.$(root, 'input[name="fz-ptype"]:checked').value === 'SMART';
+    mode.disabled = n < 1 || smart;
     const note = OB.$(root, '#fz-mode-note');
-    if (note) note.textContent = n < 2 ? OB.t('A single point runs as sniper.') : '';
+    if (note) note.textContent = smart ? OB.t('Smart payloads run one point at a time.') : n < 2 ? OB.t('A single point runs as sniper.') : '';
   }
 
   async function previewPayloads() {
     try {
+      const spec = payloadSpec();
+      if (spec.type === 'SMART') {
+        const id = picker.selected()[0];
+        if (!id || !chosenPoints.size) { OB.toast(OB.t('Choose a target and at least one insertion point.'), 'warning'); return; }
+        const pts = await OB.post('/api/fuzz/smart/preview', { endpointId: id, points: Array.from(chosenPoints), sets: spec.sets });
+        OB.$(root, '#fz-pcount').innerHTML = pts.map((p) => `<div class="small"><span class="mono">${OB.esc(p.point)}</span> <span class="badge text-bg-success">${p.count}</span> ${OB.esc(p.sets.join(', '))}</div>`).join('');
+        return;
+      }
       const r = await OB.post('/api/payloads/preview', payloadSpec());
       OB.$(root, '#fz-pcount').innerHTML = `<span class="badge text-bg-success">${OB.fmt(r.count)} payloads</span> <span class="mono small text-body-secondary">${OB.esc(r.sample.slice(0, 12).join(', '))}${r.count > 12 ? ', …' : ''}</span>`;
     } catch (e) { OB.$(root, '#fz-pcount').innerHTML = `<span class="text-danger small">${OB.esc(e.message)}</span>`; }
@@ -121,7 +133,7 @@
     const keys = Array.from(new Set(items.flatMap((r) => Object.keys(r.payload || {}))));
     return `<table class="table table-sm table-hover table-clickable"><thead><tr>${job.mode === 'sniper' && keys.length > 1 ? `<th>${OB.t('Point')}</th>` : ''}
       ${job.mode === 'sniper' && keys.length > 1 ? `<th>${OB.t('Payload')}</th>` : keys.map((k) => `<th>${OB.esc(k)}</th>`).join('')}
-      <th>${OB.t('Status')}</th><th>${OB.t('Length')}</th><th>${OB.t('Words')}</th><th>${OB.t('Lines')}</th><th>ms</th><th>${OB.t('Tags')}</th></tr></thead><tbody>
+      <th>${OB.t('Status')}</th><th>${OB.t('Length')}</th><th>${OB.t('Words')}</th><th>${OB.t('Lines')}</th><th>ms</th><th>${OB.t('Signals')}</th></tr></thead><tbody>
       ${items.map((r) => {
         const pv = r.payload || {};
         const cells = job.mode === 'sniper' && keys.length > 1
@@ -129,7 +141,7 @@
           : keys.map((k) => `<td class="mono ellip" style="max-width:220px" title="${OB.esc(pv[k])}">${OB.esc(pv[k])}</td>`).join('');
         return `<tr data-idx="${r.idx}" class="${r.matched ? '' : 'opacity-50'}">${cells}<td>${OB.statusBadge(r.status)}</td><td class="mono">${r.length}</td>
           <td class="mono">${r.words}</td><td class="mono">${r.lines}</td><td class="mono">${r.durationMs}</td>
-          <td>${(r.tags || []).map((t) => `<span class="badge ${t === 'cross-session' ? 'text-bg-danger' : 'text-bg-secondary'}">${OB.esc(t)}</span>`).join(' ')}</td></tr>`;
+          <td title="${OB.esc(r.evidence || '')}">${(r.signals || []).map((t) => `<span class="badge ${r.score >= 60 ? 'text-bg-danger' : r.score >= 25 ? 'text-bg-warning' : 'text-bg-secondary'}">${OB.esc(t)}</span>`).join(' ')} ${(r.tags || []).filter((t) => !(r.signals || []).includes(t)).map((t) => `<span class="badge ${t === 'cross-session' ? 'text-bg-danger' : 'text-bg-secondary'}">${OB.esc(t)}</span>`).join(' ')}</td></tr>`;
       }).join('')}</tbody></table>${job.truncated ? `<div class="small text-body-secondary p-2">Showing first ${items.length} of ${job.eligible} — refine with search.</div>` : ''}`;
   }
 
@@ -141,6 +153,7 @@
         <span class="job-caret">▾</span>
         ${OB.methodBadge(job.method)} <span class="mono ellipsis" style="max-width:42%" title="${OB.esc(job.host + job.path)}">${OB.esc(job.host)}<span class="text-body-secondary">${OB.esc(job.path)}</span></span>
         <span class="badge text-bg-dark">${OB.esc(job.mode)}</span> ${OB.jobBadge(job.status)}
+        ${job.engine === 'native' ? `<span class="badge text-bg-dark">${OB.t('built-in engine')}</span>` : ''}
         <span class="ms-auto small text-body-secondary">${OB.t('sent')} <b>${OB.fmt(job.sent)}</b>/${OB.fmt(job.total)} · ${OB.t('matched')} <b class="text-success">${OB.fmt(job.matched)}</b> · ${OB.dur(job.startedAt, job.finishedAt)}</span>
         ${job.status === 'running' || job.status === 'queued' ? `<button class="btn btn-sm btn-outline-danger" data-a="cancel">${OB.t('Cancel')}</button>` : ''}
       </div>
@@ -198,7 +211,7 @@
     try {
       const r = await OB.api(`/api/fuzz/jobs/${jobId}/results/${idx}`);
       OB.modal(`Result #${idx} · ${r.status} · ${Object.values(r.payload || {}).join(' / ')}`,
-        `${(r.tags || []).length ? `<div class="mb-2">${r.tags.map((t) => `<span class="badge text-bg-danger">${OB.esc(t)}</span>`).join(' ')}</div>` : ''}${OB.reqResp(r.request, r.response)}`);
+        `${r.evidence ? `<div class="alert alert-warning py-2 small mb-2"><b>${OB.esc((r.signals || []).join(', '))}</b> — ${OB.esc(r.evidence)}</div>` : ''}${(r.tags || []).length ? `<div class="mb-2">${r.tags.map((t) => `<span class="badge text-bg-danger">${OB.esc(t)}</span>`).join(' ')}</div>` : ''}${OB.reqResp(r.request, r.response)}`);
     } catch (e) { OB.fail(e); }
   }
 
@@ -253,6 +266,7 @@
                 <input type="radio" class="btn-check" name="fz-ptype" id="fz-t1" value="DICTIONARY" checked><label class="btn btn-outline-secondary" for="fz-t1">${OB.t('Dictionary')}</label>
                 <input type="radio" class="btn-check" name="fz-ptype" id="fz-t2" value="BRUTE"><label class="btn btn-outline-secondary" for="fz-t2">${OB.t('Brute force')}</label>
                 <input type="radio" class="btn-check" name="fz-ptype" id="fz-t3" value="EXPRESSION"><label class="btn btn-outline-secondary" for="fz-t3">${OB.t('Expression')}</label>
+                <input type="radio" class="btn-check" name="fz-ptype" id="fz-t4" value="SMART"><label class="btn btn-outline-secondary" for="fz-t4">${OB.t('Smart')}</label>
               </div>
               <div id="fz-p-DICTIONARY"><div class="form-label">${OB.t('Built-in wordlists')}</div><div id="fz-wls" class="mb-2"></div>
                 <div class="form-label">${OB.t('Custom values (one per line)')}</div><textarea class="form-control mono" rows="3" id="fz-custom" placeholder="1001&#10;1002&#10;admin"></textarea></div>
@@ -264,7 +278,9 @@
 format("user%03d", range(1,20))
 list(admin,root,"a,b")</textarea>
                 <div class="small text-body-secondary mt-1">range(a,b[,step]) · list(…) · format("fmt", expr) · wordlist(ids)</div></div>
-              <div class="d-flex align-items-center gap-2 mt-2"><button class="btn btn-sm btn-outline-secondary" id="fz-pprev">${OB.t('Preview payloads')}</button><div id="fz-pcount" class="ellipsis"></div></div>
+              <div id="fz-p-SMART" hidden><div class="small text-body-secondary mb-2">${OB.t('Payloads are chosen per insertion point from its name, value and type, encoded for their position, and every response is compared with the original one. Tick sets to override the choice.')}</div>
+                <div id="fz-sets"></div></div>
+              <div class="d-flex align-items-center gap-2 mt-2"><button class="btn btn-sm btn-outline-secondary text-nowrap" id="fz-pprev">${OB.t('Preview payloads')}</button><div id="fz-pcount" class="ellipsis"></div></div>
             </div></div>
             <div class="card mb-3"><div class="card-header"><span class="step">4</span>${OB.t('Attack mode & match rules')}</div><div class="card-body">
               <div class="row g-2 mb-2">
@@ -323,6 +339,9 @@ list(admin,root,"a,b")</textarea>
       });
       try {
         const [eps, wls, settings] = await Promise.all([OB.api('/api/endpoints'), OB.api('/api/fuzz/wordlists'), OB.api('/api/settings')]);
+        const sets = await OB.api('/api/fuzz/smart/sets');
+        OB.$(el, '#fz-sets').innerHTML = sets.map((s) => `<div class="form-check form-check-inline" title="${OB.esc(s.description)}"><input class="form-check-input fz-set" type="checkbox" value="${OB.esc(s.id)}" id="fz-s-${OB.esc(s.id)}">
+          <label class="form-check-label small" for="fz-s-${OB.esc(s.id)}">${OB.esc(s.id)}</label></div>`).join('');
         picker.setItems(eps.items);
         OB.$(el, '#fz-wls').innerHTML = wls.map((w, i) => `<div class="form-check form-check-inline" title="${OB.esc(w.description)}">
           <input class="form-check-input fz-wl" type="checkbox" value="${OB.esc(w.name)}" id="fz-wl${i}" ${i === 0 ? 'checked' : ''}>
