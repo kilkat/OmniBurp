@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.OmniBurpCore;
+import com.omniburp.code.CodeUnits;
+import com.omniburp.code.CodeView;
 import com.omniburp.flow.FlowGraphBuilder;
 import com.omniburp.fuzz.FuzzJob;
 import com.omniburp.fuzz.FuzzRequest;
@@ -390,9 +392,14 @@ public class ApiServer {
         get("/api/code/files/([^/]+)", c -> {
             var f = core.code.file(c.param(0));
             if (f == null) throw new HttpError(404, "Unknown file");
-            int line = Math.max(1, c.qi("line", 1)), col = Math.max(1, c.qi("column", 1));
-            return Json.obj().put("name", f.name).put("lang", f.lang).put("lines", f.lines).put("size", f.size).put("line", line)
-                    .put("text", com.omniburp.code.Secrets.mask(f.read(line, col, Math.max(1, Math.min(2000, c.qi("count", 200))), 60_000)));
+            var marks = CodeView.marks(f, core.audits.issues());
+            String unit = c.q("unit");
+            if (unit != null) {
+                var u = CodeUnits.find(f, unit);
+                if (u == null) throw new HttpError(404, "The code of this unit has changed");
+                return CodeView.unit(f, marks, u, rows(c));
+            }
+            return c.q("line") == null ? CodeView.file(f, marks, rows(c)) : CodeView.at(f, marks, Math.max(1, c.qi("line", 1)), Math.max(1, c.qi("column", 1)), rows(c));
         });
         get("/api/code/search", c -> core.code.search(f -> true, c.q("q"), "1".equals(c.q("regex")), Math.max(1, Math.min(300, c.qi("limit", 100)))));
         post("/api/code/folder", c -> {
@@ -425,6 +432,13 @@ public class ApiServer {
         post("/api/code/sast/import", c -> Json.obj().put("results", core.sast.importSarif(c.json().path("sarif").asText())));
         get("/api/code/audit", c -> core.audits.view(core.code));
         get("/api/code/issues/([^/]+)", c -> issue(c));
+        get("/api/code/issues/([^/]+)/code", c -> {
+            var i = issue(c);
+            var f = i.fileId == null ? null : core.code.file(i.fileId);
+            var o = CodeView.issue(f, f == null ? List.of() : CodeView.marks(f, core.audits.issues()), i, rows(c));
+            if (o == null) throw new HttpError(404, "The code is no longer loaded");
+            return o;
+        });
         post("/api/code/issues/([^/]+)", c -> {
             issue(c);
             String status = c.json().path("status").asText();
@@ -546,6 +560,12 @@ public class ApiServer {
         });
         get("/api/decode/ops", c -> Json.valueToTree(Transformer.OPS));
         get("/api/endpoints/([^/]+)/decoded", c -> decodedParams(c.param(0)));
+    }
+
+    /** Rows the dashboard unfolds, or null for the usual view. */
+    private static int[] rows(Ctx c) {
+        int from = Math.max(0, c.qi("from", 0));
+        return c.q("to") == null ? null : new int[]{from, Math.max(from, c.qi("to", 0))};
     }
 
     private com.omniburp.code.AuditStore.Issue issue(Ctx c) {

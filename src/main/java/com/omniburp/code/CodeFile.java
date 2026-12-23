@@ -1,6 +1,7 @@
 package com.omniburp.code;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.omniburp.util.Text;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -38,6 +39,8 @@ public final class CodeFile {
     /** Results of external engines, by engine. */
     @JsonIgnore
     final transient Map<String, List<CodeHit>> sast = new java.util.concurrent.ConcurrentHashMap<>();
+    @JsonIgnore
+    private transient List<Secrets.Span> spans;
 
     CodeFile(String id, String name, Source source, String origin, String lang, String text) {
         this.id = id;
@@ -86,6 +89,16 @@ public final class CodeFile {
         return text.substring(a, b).replaceAll("\\s+", " ").trim();
     }
 
+    /** Detected code as it appears in {@link #around}. */
+    String match(int from, int to) {
+        return Secrets.mask(Text.truncate(text.substring(from, Math.min(text.length(), to)).replaceAll("\\s+", " ").trim(), 300));
+    }
+
+    synchronized List<Secrets.Span> spans() {
+        if (spans == null) spans = Secrets.spans(text);
+        return spans;
+    }
+
     /**
      * Numbered lines for reading. Minified code has lines of many kilobytes, so at most {@code max} characters are returned and a
      * position inside a long line is given as line and column.
@@ -119,14 +132,6 @@ public final class CodeFile {
         List<CodeHit> l = new ArrayList<>(hits);
         sast.values().forEach(l::addAll);
         return l;
-    }
-
-    public int lineOf(int offset) {
-        return line(offset);
-    }
-
-    public int columnOf(int offset) {
-        return column(offset);
     }
 
     public int offsetOf(int line, int column) {

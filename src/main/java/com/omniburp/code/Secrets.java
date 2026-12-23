@@ -1,5 +1,6 @@
 package com.omniburp.code;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -46,6 +47,28 @@ public final class Secrets {
         String out = s;
         for (Kind k : KINDS) out = k.pattern.matcher(out).replaceAll(m -> Matcher.quoteReplacement(shorten(m.group())));
         return NAMED.matcher(out).replaceAll(m -> Matcher.quoteReplacement(plausible(m.group(2)) ? m.group().replace(m.group(2), shorten(m.group(2))) : m.group()));
+    }
+
+    /** A credential in a text and what is shown in its place. */
+    record Span(int from, int to, String shown) {}
+
+    /** The places {@link #mask} would change, in order and without overlaps. */
+    static List<Span> spans(String s) {
+        List<int[]> l = new ArrayList<>();
+        for (Kind k : KINDS) {
+            Matcher m = k.pattern.matcher(s);
+            while (m.find()) l.add(new int[]{m.start(), m.end()});
+        }
+        Matcher m = NAMED.matcher(s);
+        while (m.find()) if (plausible(m.group(2))) l.add(new int[]{m.start(2), m.end(2)});
+        l.sort(java.util.Comparator.comparingInt(x -> x[0]));
+        List<Span> out = new ArrayList<>();
+        for (int i = 0; i < l.size(); ) {
+            int a = l.get(i)[0], b = l.get(i)[1];
+            for (i++; i < l.size() && l.get(i)[0] < b; i++) b = Math.max(b, l.get(i)[1]);
+            out.add(new Span(a, b, shorten(s.substring(a, b))));
+        }
+        return out;
     }
 
     static String shorten(String v) {

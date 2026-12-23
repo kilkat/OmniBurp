@@ -54,6 +54,15 @@ public final class AuditStore {
         public String name;
         public int line;
         public int column = 1;
+        /** Where the vulnerable expression ends; 0 when an earlier version saved the issue. */
+        public int endLine;
+        public int endColumn;
+        /** Its distance from the start of the unit, its length and the hash of its text, to find it again after the code moved. */
+        public int offset;
+        public int length;
+        public String mark;
+        /** The marked code as it was then, see {@link CodeView}. */
+        public ObjectNode view;
         public String lang;
         public String title;
         public String vulnClass = "";
@@ -271,7 +280,7 @@ public final class AuditStore {
         var is = o.putArray("issues");
         for (Issue i : issues()) {
             JsonNode n = Json.valueToTree(i);
-            ((ObjectNode) n).remove(List.of("request", "response"));
+            ((ObjectNode) n).remove(List.of("request", "response", "view"));
             is.add(n);
         }
         return o;

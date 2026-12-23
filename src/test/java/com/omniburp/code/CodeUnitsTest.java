@@ -165,13 +165,15 @@ class CodeUnitsTest {
             // shaped like CodeQL's output: severity as a score, CWE as a tag, and the path the data takes
             String sarif = """
                     {"version":"2.1.0","runs":[{"tool":{"driver":{"name":"CodeQL","rules":[{"id":"js/xss","shortDescription":{"text":"Client-side cross-site scripting"},"properties":{"security-severity":"7.8","tags":["security","external/cwe/cwe-079"]}}]}},
-                    "results":[{"ruleId":"js/xss","message":{"text":"Cross-site scripting vulnerability due to [user-provided value](1)."},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"js/view.js"},"region":{"startLine":3,"startColumn":29}}}],
+                    "results":[{"ruleId":"js/xss","message":{"text":"Cross-site scripting vulnerability due to [user-provided value](1)."},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"js/view.js"},"region":{"startLine":3,"startColumn":29,"endColumn":30}}}],
                     "codeFlows":[{"threadFlows":[{"locations":[{"location":{"physicalLocation":{"artifactLocation":{"uri":"js/view.js"},"region":{"startLine":1}}}},{"location":{"physicalLocation":{"artifactLocation":{"uri":"js/view.js"},"region":{"startLine":3}}}}]}]}]},
                     {"ruleId":"js/xss","message":{"text":"elsewhere"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"other.js"},"region":{"startLine":1}}}]}]}]}""";
             assertEquals(1, sast.importSarif(sarif));
             CodeHit h = code.hits(f -> true, "sast", null).get(0);
             assertEquals("high", h.severity());
             assertEquals(3, h.line());
+            assertEquals(List.of(29, 3, 30), List.of(h.column(), h.endLine(), h.endColumn()));
+            assertEquals("h", h.match(), "exactly what the engine pointed at");
             assertTrue(h.value().contains("CWE-79") && h.value().contains("view.js:1 → view.js:3"), h.value());
             assertEquals(1, sast.importSarif(sarif), "importing again replaces");
             assertEquals(1, code.hits(f -> true, "sast", null).size());

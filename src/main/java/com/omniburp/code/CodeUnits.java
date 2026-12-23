@@ -82,6 +82,10 @@ public final class CodeUnits {
         return w;
     }
 
+    public static Unit find(CodeFile f, String id) {
+        return f.units().stream().filter(u -> u.id.equals(id)).findFirst().orElse(null);
+    }
+
     static Unit at(CodeFile f, int offset) {
         List<Unit> l = f.units();
         int a = 0, b = l.size() - 1;

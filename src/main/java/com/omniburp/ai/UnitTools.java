@@ -9,6 +9,7 @@ import com.omniburp.code.CodeBase;
 import com.omniburp.code.CodeFile;
 import com.omniburp.code.CodeHit;
 import com.omniburp.code.CodeUnits;
+import com.omniburp.code.CodeView;
 import com.omniburp.code.Secrets;
 import com.omniburp.model.Endpoint;
 import com.omniburp.scan.Finding;
@@ -206,8 +207,8 @@ final class UnitTools {
             }
         }
         if (at < 0) throw new IllegalArgumentException("snippet does not occur in unit " + u.id() + ": copy the vulnerable expression exactly from its code");
-        i.line = f.lineOf(u.from() + at);
-        i.column = f.columnOf(u.from() + at);
+        CodeView.mark(i, f, u.from() + at, u.from() + at + len);
+        i.offset = at;
         int a = Math.max(0, at - 500), b = Math.min(code.length(), at + Math.min(len, 1500) + 500);
         i.code = Secrets.mask((a > 0 ? "… " : "") + code.substring(a, b) + (b < code.length() ? " …" : ""));
     }
@@ -254,6 +255,7 @@ final class UnitTools {
                 .detail(i.detail + (i.flow.isEmpty() ? "" : "\n\n" + i.flow) + "\n\n" + note).remediation(i.remediation)
                 .extra("evidence_ref", ref).extra("impact", i.impact).extra("cwe", i.cwe).extra("code_file", i.file).extra("code", i.code).extra("issue", i.id);
         f.extra.put("code_line", i.line);
+        if (i.view != null) f.extra.set("code_view", i.view);
         String at = base.attach(run, f, ref);
         Endpoint e = at == null ? null : core.repo.get(at);
         if (e == null) throw new IllegalArgumentException("evidence_ref points to a route that does not exist on the target");

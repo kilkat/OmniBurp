@@ -41,7 +41,18 @@
   OB.t = function (s) {
     const d = OB.DICT[OB.lang];
     const v = d ? d[s] : undefined;
-    return v === undefined || v === null ? s : v;
+    return typeof v === 'string' ? v : s;   // texts from the server may be called "constructor"
+  };
+  /** Translates a text written by the server: an exact entry, or a pattern when the text carries values. Unknown texts stay as they are. */
+  OB.tx = function (s) {
+    const text = s === undefined || s === null ? '' : String(s);
+    const v = OB.t(text);
+    if (v !== text) return v;
+    for (const [re, to] of (OB.PATTERNS && OB.PATTERNS[OB.lang]) || []) {
+      const m = re.exec(text);
+      if (m) return typeof to === 'function' ? to(m) : to.replace(/\$(\d)/g, (_, n) => (m[n] === undefined ? '' : m[n]));
+    }
+    return text;
   };
   function translateChrome() {
     document.documentElement.lang = OB.lang;
@@ -71,9 +82,9 @@
   OB.ago = function (ts) {
     if (!ts) return '–';
     const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
-    if (s < 60) return s + 's ago';
-    if (s < 3600) return Math.round(s / 60) + 'm ago';
-    if (s < 86400) return Math.round(s / 3600) + 'h ago';
+    if (s < 60) return OB.t('{n}s ago').replace('{n}', s);
+    if (s < 3600) return OB.t('{n}m ago').replace('{n}', Math.round(s / 60));
+    if (s < 86400) return OB.t('{n}h ago').replace('{n}', Math.round(s / 3600));
     return new Date(ts).toLocaleString();
   };
   OB.dur = (a, b) => (a && b ? ((b - a) / 1000).toFixed(1) + 's' : a ? ((Date.now() - a) / 1000).toFixed(0) + 's' : '');
@@ -111,7 +122,7 @@
   OB.sevBadge = (s) => `<span class="badge sev-${OB.esc(s)}">${OB.esc(s)}</span>`;
   OB.jobBadge = function (s) {
     const map = { queued: 'secondary', running: 'primary', done: 'success', failed: 'danger', cancelled: 'warning' };
-    return `<span class="badge text-bg-${map[s] || 'secondary'}">${OB.esc(s)}</span>${s === 'running' ? ' <span class="spinner-border spinner-border-sm align-middle"></span>' : ''}`;
+    return `<span class="badge text-bg-${map[s] || 'secondary'}">${OB.esc(OB.t(s))}</span>${s === 'running' ? ' <span class="spinner-border spinner-border-sm align-middle"></span>' : ''}`;
   };
   OB.raw = (s, cls) => `<pre class="raw ${cls || ''}">${OB.esc(s || '')}</pre>`;
   OB.empty = (msg) => `<div class="empty">${msg}</div>`;
@@ -125,7 +136,7 @@
     t.addEventListener('hidden.bs.toast', () => t.remove());
     bt.show();
   };
-  OB.fail = (e) => OB.toast(e && e.message ? e.message : String(e), 'danger');
+  OB.fail = (e) => OB.toast(OB.tx(e && e.message ? e.message : String(e)), 'danger');
 
   let modal;
   OB.modal = function (title, html) {
@@ -137,23 +148,112 @@
     return body;
   };
 
+  // ------------------------------------------------------------------ code
+
+  /** One line of code with the detected part marked and little before it, so that it shows in a narrow column. The server has hidden credentials. */
+  OB.marked = function (text, part, severity) {
+    const at = part ? String(text).indexOf(part) : -1;
+    return at < 0 ? OB.esc(text) : `${at > 14 ? '…' + OB.esc(text.slice(at - 10, at)) : OB.esc(text.slice(0, at))}<mark class="cv-mark main s-${OB.esc(severity || 'info')}">${OB.esc(part)}</mark>${OB.esc(text.slice(at + part.length))}`;
+  };
+
+  /**
+   * Shows code with the detected expressions marked and the rest of the file folded. {@code path} is an API path that returns rows;
+   * {@code saved} is the excerpt kept with a finding, shown when the file is no longer loaded.
+   */
+  OB.codeView = async function (box, path, saved) {
+    const STEP = 40, rows = new Map();
+    let v, at = -1;
+    try { v = path ? await OB.api(path) : null; } catch (e) { if (!saved) throw e; }
+    if (!v) v = { ...saved, saved: true };
+    v.rows.forEach((r) => rows.set(r.i, r));
+
+    /** Where groups of highlighted lines begin, for the previous / next buttons. */
+    const starts = (hits) => hits.map((h, k) => (h && !hits[k - 1] ? k : -1)).filter((k) => k >= 0);
+    const fold = function (a, b, first, last) {
+      if (b <= a) return '';
+      const btn = (x, y, label) => `<button type="button" class="btn btn-sm btn-link p-0" data-cv-from="${x}" data-cv-to="${y}">${label}</button>`;
+      const n = b - a, more = OB.t('{n} more lines').replace('{n}', STEP);
+      return `<div class="cv-fold"><span>⋯ ${OB.t('{n} lines folded').replace('{n}', OB.fmt(n))}</span>${v.saved ? '' : n <= STEP * 1.5 ? btn(a, b, OB.t('Unfold'))
+        : (first ? '' : btn(a, a + STEP, '↓ ' + more)) + (last ? '' : btn(b - STEP, b, '↑ ' + more)) + (n <= 500 ? btn(a, b, OB.t('Unfold all')) : '')}</div>`;
+    };
+    const line = function (r) {
+      const main = r.p.find((p) => p.main), hit = main || r.p.find((p) => p.s);
+      return `<div class="cv-row ${main ? 'main' : ''} ${hit ? 'hit s-' + OB.esc(hit.s) : ''}"><span>${r.n}${r.c ? ':' + r.c : ''}</span><code>${r.p.map((p) => (p.s
+        ? `<mark class="cv-mark ${p.main ? 'main' : ''} s-${OB.esc(p.s)}">${OB.esc(p.t)}</mark>` : OB.esc(p.t))).join('') || ' '}</code></div>`
+        + (r.notes || []).map((n) => `<div class="cv-note s-${OB.esc(n.severity)} ${n.main ? 'main' : ''}">${OB.sevBadge(n.severity)}<span>${OB.esc(OB.tx(n.title))}</span>${n.issue && !n.main
+          ? `<button type="button" class="btn btn-sm btn-link p-0" data-cv-issue="${OB.esc(n.issue)}">${OB.t('Details')}</button>` : ''}</div>`).join('');
+    };
+    const draw = function () {
+      const list = Array.from(rows.values()).sort((a, b) => a.i - b.i);
+      const width = Math.max(4, ...list.map((r) => String(r.n).length + (r.c ? String(r.c).length + 1 : 0)));
+      let html = '', next = 0;
+      list.forEach((r) => { html += fold(next, r.i, next === 0, false) + line(r); next = r.i + 1; });
+      html += fold(next, v.total, false, true);
+      const first = list.find((r) => r.p.some((p) => p.main));
+      box.innerHTML = `<div class="cv-head"><span class="mono">${OB.esc(v.name)}${first ? ':' + first.n : ''}</span>
+          <span class="ms-auto text-nowrap">${v.saved ? '' : v.found ? OB.t(first ? '{n} detection(s) in this file' : '{n} detection(s)').replace('{n}', OB.fmt(v.found)) : first ? '' : OB.t('Nothing was detected here.')}</span>
+          ${starts(list.map((r) => r.p.some((p) => p.s))).length > 1 ? `<span class="btn-group"><button type="button" class="btn btn-sm btn-outline-secondary py-0" data-cv-step="-1" title="${OB.t('Previous detection')}" aria-label="${OB.t('Previous detection')}">▲</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0" data-cv-step="1" title="${OB.t('Next detection')}" aria-label="${OB.t('Next detection')}">▼</button></span>` : ''}</div>
+        ${v.saved ? `<div class="small text-body-secondary mb-1">${OB.t('The file has changed or is no longer loaded. This is the code at the time of the detection.')}</div>` : ''}
+        <div class="code-view" style="--cv-n:${width}ch">${html}</div>`;
+    };
+    draw();
+    box.addEventListener('click', async (ev) => {
+      const f = ev.target.closest('[data-cv-from]'), s = ev.target.closest('[data-cv-step]'), i = ev.target.closest('[data-cv-issue]');
+      if (f) {
+        try {
+          const more = await OB.api(`${path}${path.includes('?') ? '&' : '?'}from=${f.dataset.cvFrom}&to=${f.dataset.cvTo}`);
+          more.rows.forEach((r) => rows.set(r.i, r));
+          draw();
+        } catch (e) { OB.fail(e); }
+      } else if (s) {
+        const lines = OB.$$(box, '.cv-row'), to = starts(lines.map((r) => r.classList.contains('hit')));
+        if (at < 0) at = to.findIndex((k) => lines[k].classList.contains('main'));
+        at = (Math.max(at, s.dataset.cvStep < 0 ? 0 : -1) + Number(s.dataset.cvStep) + to.length) % to.length;
+        lines.forEach((r, k) => r.classList.toggle('now', k === to[at]));
+        lines[to[at]].scrollIntoView({ block: 'center' });
+      } else if (i) OB.showIssue(i.dataset.cvIssue);
+    });
+  };
+
+  /** Opens a file at a detection, a unit of it ({@code unit}), or the whole file folded to its detections. */
+  OB.showCode = function (id, line, column, unit) {
+    const body = OB.modal(OB.t(unit ? 'Code unit' : 'Code'), '<div data-cv></div>');
+    const q = unit ? '?unit=' + encodeURIComponent(unit) : line ? `?line=${Number(line)}&column=${Number(column) || 1}` : '';
+    OB.codeView(body.querySelector('[data-cv]'), `/api/code/files/${encodeURIComponent(id)}${q}`).catch((e) => { body.innerHTML = `<div class="alert alert-warning small mb-0">${OB.esc(OB.tx(e.message))}</div>`; });
+  };
+
+  /** The code a finding or recommendation rests on ({@code x} holds code_ref, code_view and issue). */
+  OB.codeOf = function (box, x) {
+    const ref = String(x.code_ref || '').split(':');
+    const path = x.issue ? `/api/code/issues/${encodeURIComponent(x.issue)}/code` : ref[1] ? `/api/code/files/${encodeURIComponent(ref[0])}?line=${Number(ref[1])}&column=${Number(ref[2]) || 1}` : '';
+    return OB.codeView(box, path, x.code_view).catch(() => { box.innerHTML = x.code ? OB.raw(x.code) : ''; });
+  };
+
+  const CODE_KEYS = ['code', 'code_file', 'code_line', 'code_ref', 'code_view', 'issue'];
+  const EXTRA = { cwe: 'Weakness (CWE)', evidence_ref: 'Evidence reference', verified: 'Proven', impact: 'Impact', format: 'Format', origin: 'Origin', techs: 'Technologies', secret: 'HMAC secret', gadget: 'Gadget', verdict: 'Verdict',
+    session: 'Session', kind: 'Kind', dbms: 'DBMS', reference: 'Reference', tags: 'Tags', templateId: 'Template', url: 'URL', seenOnEndpoints: 'Endpoints with it' };
   /** Finding details with its evidence, shared by scanner and AI results. */
   OB.showFinding = function (f, reportPath) {
-    const extra = f.extra ? Object.entries(f.extra).map(([k, v]) => `<dt>${OB.esc(k)}</dt><dd class="mono small">${OB.esc(v)}</dd>`).join('') : '';
-    const body = OB.modal(`${f.severity.toUpperCase()} · ${f.title}`, `
+    const x = f.extra || {}, coded = x.code_view || x.issue || x.code_ref || x.code;
+    const extra = Object.entries(x).filter(([k, v]) => !CODE_KEYS.includes(k) && v !== null && v !== '').map(([k, v]) => `<dt>${OB.esc(OB.t(EXTRA[k] || k))}</dt><dd class="mono small">${OB.esc(OB.tx(v))}</dd>`).join('');
+    const text = (s) => OB.esc(OB.tx(s)).replace(/\n/g, '<br>');
+    const body = OB.modal(`${f.severity.toUpperCase()} · ${OB.tx(f.title)}`, `
       <dl class="kv mb-2">
-        <dt>Check</dt><dd>${OB.esc(f.checkName)} <span class="text-body-secondary">(${OB.esc(f.category)})</span> · confidence <b>${OB.esc(f.confidence)}</b></dd>
+        <dt>${OB.t('Check')}</dt><dd>${OB.esc(OB.tx(f.checkName))} <span class="text-body-secondary">(${OB.esc(OB.t(f.category))})</span> · ${OB.t('confidence')} <b>${OB.esc(OB.t(f.confidence))}</b></dd>
         ${f.url ? `<dt>URL</dt><dd class="mono small">${f.method ? OB.esc(f.method) + ' ' : ''}${OB.esc(f.url)}</dd>` : ''}
-        ${f.location ? `<dt>Where</dt><dd class="mono small">${OB.esc(f.location)}</dd>` : ''}
-        ${f.payload ? `<dt>Payload</dt><dd class="mono small">${OB.esc(f.payload)}</dd>` : ''}
+        ${f.location ? `<dt>${OB.t('Where')}</dt><dd class="mono small">${OB.esc(f.location)}</dd>` : ''}
+        ${f.payload ? `<dt>${OB.t('Payload')}</dt><dd class="mono small">${OB.esc(f.payload)}</dd>` : ''}
         ${extra}</dl>
-      ${f.detail ? `<div class="mb-2">${OB.esc(f.detail).replace(/\n/g, '<br>')}</div>` : ''}
-      ${f.evidence ? `<div class="form-label">Evidence</div>${OB.raw(f.evidence)}` : ''}
-      ${f.remediation ? `<div class="alert alert-secondary small mt-2 mb-2"><b>Remediation:</b> ${OB.esc(f.remediation).replace(/\n/g, '<br>')}</div>` : ''}
-      ${f.endpointId ? `<div class="d-flex gap-2 mb-2"><button class="btn btn-sm btn-outline-secondary" id="sf-ep">Open endpoint</button>
-        <button class="btn btn-sm btn-outline-secondary" id="sf-fuzz">Fuzz this endpoint</button></div>` : ''}
+      ${coded ? `<div class="mb-3" data-cv></div>` : ''}
+      ${f.detail ? `<div class="mb-2">${text(f.detail)}</div>` : ''}
+      ${f.evidence ? `<div class="form-label">${OB.t('Evidence')}</div>${OB.raw(OB.tx(f.evidence))}` : ''}
+      ${f.remediation ? `<div class="alert alert-secondary small mt-2 mb-2"><b>${OB.t('Remediation')}:</b> ${text(f.remediation)}</div>` : ''}
+      ${f.endpointId ? `<div class="d-flex gap-2 mb-2"><button class="btn btn-sm btn-outline-secondary" id="sf-ep">${OB.t('Open endpoint')}</button>
+        <button class="btn btn-sm btn-outline-secondary" id="sf-fuzz">${OB.t('Fuzz this endpoint')}</button></div>` : ''}
       ${f.request || f.response ? OB.reqResp(f.request || '', f.response || '') : ''}
       ${reportPath ? OB.reportButtons(reportPath) : ''}`);
+    if (coded) OB.codeOf(body.querySelector('[data-cv]'), x);
     const close = () => bootstrap.Modal.getInstance(document.getElementById('ob-modal')).hide();
     const ep = body.querySelector('#sf-ep');
     if (ep) ep.addEventListener('click', () => { close(); OB.go('endpoints', { id: f.endpointId }); });
@@ -187,6 +287,7 @@
         ${n ? `<button type="button" class="btn btn-sm btn-accent" data-sg-fuzz>${OB.t('Send {n} payload(s)').replace('{n}', n)}</button>` : ''}
         ${(s.sets || []).length ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-sg-smart>${OB.t('Smart fuzz')}: ${OB.esc(s.sets.join(', '))}</button>` : ''}
         ${(s.checks || []).length ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-sg-scan>${OB.t('Run checks')}: ${OB.esc(s.checks.join(', '))}</button>` : ''}
+        ${s.code ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-sg-code>${OB.t('Show the code')}</button>` : ''}
         <button type="button" class="btn btn-sm btn-outline-secondary" data-sg-ai>${OB.t('Let the AI test it')}</button></div></div>`;
   }).join('');
 
@@ -207,6 +308,8 @@
       } else if (t.closest('[data-sg-scan]')) {
         await OB.post('/api/scan/jobs', { endpointIds: [s.endpointId], checks: s.checks, options: {} });
         OB.go('scanner', { ids: [s.endpointId] });
+      } else if (t.closest('[data-sg-code]')) {
+        OB.codeOf(OB.modal(s.title, '<div data-cv></div>').querySelector('[data-cv]'), s.code);
       } else if (t.closest('[data-sg-ai]')) {
         OB.go('ai', { mode: 'test', ids: [s.endpointId], goal: [s.title, s.why, s.tactic, s.expected].filter(Boolean).join('\n') });
       }
@@ -215,8 +318,8 @@
   };
 
   /** Request/response side by side. */
-  OB.reqResp = (req, resp) => `<div class="row g-2"><div class="col-lg-6"><div class="form-label">Request</div>${OB.raw(req, 'tall')}</div>
-      <div class="col-lg-6"><div class="form-label">Response</div>${OB.raw(resp, 'tall')}</div></div>`;
+  OB.reqResp = (req, resp) => `<div class="row g-2"><div class="col-lg-6"><div class="form-label">${OB.t('Request')}</div>${OB.raw(req, 'tall')}</div>
+      <div class="col-lg-6"><div class="form-label">${OB.t('Response')}</div>${OB.raw(resp, 'tall')}</div></div>`;
 
   OB.store = {
     get(k, d) { try { const v = localStorage.getItem('ob.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -293,7 +396,7 @@
   };
 
   OB.copy = async function (text, what) {
-    try { await navigator.clipboard.writeText(text); OB.toast((what || 'Text') + ' copied', 'success'); } catch (e) { OB.toast('Clipboard unavailable — select and copy manually', 'warning'); }
+    try { await navigator.clipboard.writeText(text); OB.toast(OB.t('{what} copied').replace('{what}', what || OB.t('Text')), 'success'); } catch (e) { OB.toast(OB.t('Clipboard unavailable — select and copy manually'), 'warning'); }
   };
 
   /** Selecting text inside any request / response viewer offers "Decode selection" (opens the Decoder). */

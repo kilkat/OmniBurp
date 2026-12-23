@@ -196,9 +196,11 @@
     el.addEventListener('click', async (ev) => {
       const t = ev.target;
       if (await OB.suggestionClick(ev, (id) => (ui.advice || []).find((s) => s.id === id))) return;
-      const row = t.closest('tr[data-f]'), tool = t.closest('[data-ev]'), job = t.closest('[data-job-link]');
+      const row = t.closest('tr[data-f]'), issue = t.closest('tr[data-issue]'), tool = t.closest('[data-ev]'), job = t.closest('[data-job-link]');
       if (row) {
         try { OB.showFinding(await OB.api(`/api/ai/runs/${r.id}/findings/${row.dataset.f}`), `/api/ai/runs/${r.id}/findings/${row.dataset.f}/report`); } catch (e) { OB.fail(e); }
+      } else if (issue) {
+        OB.showIssue(issue.dataset.issue);
       } else if (tool) {
         const n = Number(tool.dataset.ev);
         if (ui.open.has(n)) ui.open.delete(n); else ui.open.add(n);
@@ -236,7 +238,7 @@
     part(el, 'plan', r.plan.length ? `<div class="form-label">${OB.t('Plan')}</div><ul class="ai-plan">${r.plan.map((s) => `<li class="${OB.esc(s.status)}"><span>${PLAN_ICON[s.status] || '○'}</span>${OB.esc(s.title)}</li>`).join('')}</ul>` : '');
     part(el, 'units', r.mode !== 'audit' ? '' : `<div class="d-flex justify-content-between small"><span>${OB.t('{a} of {b} code units audited').replace('{a}', OB.fmt(r.unitsDone)).replace('{b}', OB.fmt(r.unitsTotal))}</span>
         <a href="#/code">${OB.t('{n} saved vulnerability(ies)').replace('{n}', OB.fmt(r.issueIds.length))}</a></div>
-      <div class="progress my-1" style="height:6px"><div class="progress-bar" style="width:${r.unitsTotal ? 100 * r.unitsDone / r.unitsTotal : 0}%"></div></div>`);
+      <div class="progress my-1" style="height:6px"><div class="progress-bar" style="width:${r.unitsTotal ? 100 * r.unitsDone / r.unitsTotal : 0}%"></div></div>${issuesTable((units ? units.issues : []).filter((i) => r.issueIds.includes(i.id)))}`);
     part(el, 'advice', r.mode === 'advise' && r.status === 'done' && !r.suggestions.length ? `<div class="alert alert-warning py-2 small my-2">${OB.t('The model gave no recommendation. The summary below says why.')}</div>` : r.suggestions.length ? `<div class="form-label mt-2">${OB.t('Recommended tests')} (${r.suggestions.length})</div>${OB.suggestionsHtml(r.suggestions, (id) => {
       const e = picker && picker.items().find((x) => x.id === id);
       return e ? `${OB.esc(e.method)} ${OB.pathLabel(e)}` : '';
@@ -247,6 +249,12 @@
         <td class="ellip mono small" title="${OB.esc(f.url || '')}">${f.method ? OB.esc(f.method) + ' ' : ''}${OB.esc(f.url || '')}</td></tr>`).join('')}</tbody></table>` : '');
     part(el, 'summary', r.summary && !active ? `<div class="form-label mt-2">${OB.t('Summary')}</div><div class="ai-summary">${markdown(r.summary)}</div>` : '');
   }
+
+  /** What a code audit saved, with the line; the code opens with the place marked. */
+  const issuesTable = (l) => (l.length ? `<table class="table table-sm table-hover table-clickable" style="table-layout:fixed"><thead><tr><th style="width:78px">${OB.t('Severity')}</th><th>${OB.t('Vulnerability')}</th>
+      <th style="width:36%">${OB.t('Detected line')}</th></tr></thead><tbody>${l.sort((a, b) => SEVS.indexOf(a.severity) - SEVS.indexOf(b.severity)).map((i) => `<tr data-issue="${OB.esc(i.id)}"><td>${OB.sevBadge(i.severity)}</td>
+        <td class="ellip" title="${OB.esc(i.title)}">${OB.esc(i.title)}${i.status === 'verified' ? ` <span class="badge text-bg-danger">${OB.t('Verified')}</span>` : ''}</td>
+        <td class="ellip mono small" title="${OB.esc(i.file)}:${i.line}">${OB.esc(i.file.replace(/^.*\/(?=[^/])/, ''))}:${i.line}</td></tr>`).join('')}</tbody></table>` : '');
 
   function events(el, ui, list) {
     const box = el.querySelector('[data-p="events"]');
@@ -268,7 +276,7 @@
     if (!units || units.seen !== v.code + '|' + v.audits) {
       const a = await OB.api('/api/code/audit');
       if (!root) return;
-      units = { total: a.total, audited: a.audited, seen: v.code + '|' + v.audits };
+      units = { total: a.total, audited: a.audited, issues: a.issues, seen: v.code + '|' + v.audits };
       codeFolder = !!v.folder;
       updateRun();
     }

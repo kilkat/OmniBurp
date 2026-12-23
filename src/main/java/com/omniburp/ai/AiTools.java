@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.OmniBurpCore;
 import com.omniburp.code.AuditStore;
 import com.omniburp.code.CodeFile;
+import com.omniburp.code.CodeView;
 import com.omniburp.code.Secrets;
 import com.omniburp.collect.ApiRepository;
 import com.omniburp.collect.AuthDetector;
@@ -114,7 +115,7 @@ final class AiTools {
                 "{\"title\":{\"type\":\"string\"},\"severity\":{\"type\":\"string\",\"enum\":[\"critical\",\"high\",\"medium\",\"low\",\"info\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"certain\",\"firm\",\"tentative\"]},"
                         + "\"endpoint_id\":{\"type\":\"string\"},\"location\":{\"type\":\"string\",\"description\":\"insertion point\"},\"payload\":{\"type\":\"string\"},\"evidence\":{\"type\":\"string\",\"description\":\"the response excerpt that proves it\"},"
                         + "\"detail\":{\"type\":\"string\",\"description\":\"what is wrong, impact, how to reproduce\"},\"remediation\":{\"type\":\"string\"},\"impact\":{\"type\":\"string\",\"description\":\"what an attacker gains, for the report\"},\"cwe\":{\"type\":\"string\",\"description\":\"e.g. CWE-639\"},"
-                        + "\"evidence_ref\":{\"type\":\"string\"},\"code_ref\":{\"type\":\"string\",\"description\":\"file_id:line of the vulnerable code\"}}",
+                        + "\"evidence_ref\":{\"type\":\"string\"},\"code_ref\":{\"type\":\"string\",\"description\":\"file_id:line, or file_id:line:column in minified code, of the vulnerable code\"}}",
                 AiRun::sends, this::report, "title", "severity", "evidence", "detail");
         audit = new AuditTools(core, this);
         units = new UnitTools(core, this);
@@ -734,7 +735,7 @@ final class AiTools {
                 .detail(args.path("detail").asText()).remediation(args.path("remediation").asText(null)).extra("evidence_ref", args.path("evidence_ref").asText(null))
                 .extra("impact", args.path("impact").asText(null)).extra("cwe", args.path("cwe").asText(null));
         if (!codeRef.isEmpty()) {
-            ObjectNode x = audit.excerpt(run, codeRef);
+            ObjectNode x = audit.excerpt(run, codeRef, f.title, f.severity);
             f.extra.setAll(x);
             if (e == null) f.url = x.path("code_file").asText() + ":" + x.path("code_line").asInt();
         }
@@ -762,7 +763,8 @@ final class AiTools {
         i.fileId = file.id;
         i.file = file.name;
         i.lang = file.lang;
-        i.line = Integer.parseInt(ref[1]);
+        int[] at = CodeView.range(file, Integer.parseInt(ref[1]), ref.length > 2 ? Integer.parseInt(ref[2]) : 1);
+        CodeView.mark(i, file, at[0], at[1]);
         i.detail = Secrets.mask(f.detail);
         i.payload = Secrets.mask(Text.nz(f.payload));
         i.remediation = Text.nz(f.remediation);

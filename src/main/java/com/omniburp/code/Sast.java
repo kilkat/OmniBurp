@@ -249,12 +249,20 @@ public final class Sast {
                 int line = Math.max(1, loc.path("region").path("startLine").asInt(1)), col = Math.max(1, loc.path("region").path("startColumn").asInt(1));
                 if (!seen.add(id + "|" + f.id + "|" + line + "|" + col)) continue;
                 n++;
-                int at = f.offset(line, col);
+                int[] at = region(f, loc.path("region"), line, col);
                 String msg = res.path("message").path("text").asText(rule.path("shortDescription").path("text").asText()).replaceAll("\\s+", " ").trim();
-                out.computeIfAbsent(f, k -> new ArrayList<>()).add(new CodeHit("sast", engine + ": " + title(id, rule), severity(res, rule), f.id, f.name, line, col,
-                        Secrets.mask(Text.truncate(f.around(at, at + 60, 40, 160), 420)), Text.truncate(msg, 500) + cwe(rule) + trace(res, find), null, List.of()));
+                out.computeIfAbsent(f, k -> new ArrayList<>()).add(new CodeHit("sast", engine + ": " + title(id, rule), severity(res, rule), f.id, f.name, f.line(at[0]), f.column(at[0]), f.line(at[1]), f.column(at[1]),
+                        Secrets.mask(Text.truncate(f.around(at[0], Math.min(at[1], at[0] + 160), 40, 100), 420)), f.match(at[0], at[1]), Text.truncate(msg, 500) + cwe(rule) + trace(res, find), null, List.of()));
             }
         }
+    }
+
+    /** Start and end of a result. Engines leave out the columns when they mean whole lines. */
+    private static int[] region(CodeFile f, JsonNode r, int line, int col) {
+        int last = r.path("endLine").asInt(line);
+        if (!r.has("startColumn") && last == line || last < line || last > line + 12 || last > f.lines) return CodeView.range(f, line, col);
+        int a = f.offset(line, col), b = r.has("endColumn") ? f.offset(last, r.path("endColumn").asInt()) : CodeView.range(f, last, 1)[1];
+        return b > a ? new int[]{a, b} : CodeView.range(f, line, col);
     }
 
     private static String title(String id, JsonNode rule) {

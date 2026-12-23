@@ -174,7 +174,27 @@ class BountyE2eTest {
         assertTrue(e.flags.contains("from-code"));
         assertEquals("missing", api("POST", "/api/code/probe", Json.write(Json.obj().put("origin", lab.base()).put("path", "/api/nothing"))).path("verdict").asText());
         assertTrue(api("GET", "/api/code/search?q=forceAdmin", null).size() >= 1);
-        for (JsonNode f : c.path("files")) if (f.path("name").asText().endsWith("src/admin.js")) assertTrue(api("GET", "/api/code/files/" + f.path("id").asText(), null).path("text").asText().contains("findUsers"));
+        for (JsonNode f : c.path("files")) if (f.path("name").asText().endsWith("src/admin.js")) foldedFile(f.path("id").asText());
+    }
+
+    /** The dashboard gets the places where something was found, not the whole file, and more of it on request. */
+    private void foldedFile(String id) throws Exception {
+        JsonNode v = api("GET", "/api/code/files/" + id, null);
+        assertTrue(v.path("found").asInt() >= 1 && v.path("rows").findValues("notes").size() >= 1, v.toString());
+        int total = v.path("total").asInt();
+        assertEquals(total, api("GET", "/api/code/files/" + id + "?from=0&to=" + total, null).path("rows").size());
+        assertEquals(2, api("GET", "/api/code/files/" + id + "?from=1&to=3", null).path("rows").size());
+        JsonNode one = api("GET", "/api/code/files/" + id + "?line=1&column=1", null);
+        assertEquals(1, marked(one).size(), one.toString());
+        text("GET", "/api/code/files/" + id + "?unit=nothing", null, 404);
+        text("GET", "/api/code/files/nothing", null, 404);
+    }
+
+    /** The parts of a code view that stand out as what was opened. */
+    private static List<String> marked(JsonNode view) {
+        List<String> l = new java.util.ArrayList<>();
+        for (JsonNode r : view.path("rows")) for (JsonNode p : r.path("p")) if (p.path("main").asBoolean()) l.add(r.path("n").asInt() + ": " + p.path("t").asText());
+        return l;
     }
 
     @Test
@@ -214,6 +234,12 @@ class BountyE2eTest {
         JsonNode full = api("GET", "/api/code/issues/" + sqli.path("id").asText(), null);
         assertTrue(full.path("request").asText().contains("/api/internal/users") && full.path("response").asText().contains("root"));
         assertFalse(full.toString().contains("alice-3f9d2c71"), "saved evidence holds no credentials");
+        JsonNode code = api("GET", "/api/code/issues/" + xss.path("id").asText() + "/code", null);
+        assertEquals(1, marked(code).size(), code.toString());
+        assertTrue(marked(code).get(0).startsWith("6: "), marked(code).toString());
+        assertEquals(xss.path("title").asText(), code.path("rows").findValues("notes").get(0).get(0).path("title").asText());
+        JsonNode finding = api("GET", "/api/ai/runs/" + r.path("id").asText() + "/findings/" + r.path("findings").get(0).path("id").asText(), null);
+        assertEquals(1, marked(finding.path("extra").path("code_view")).size(), "a finding carries its code: " + finding.path("extra"));
         assertTrue(text("POST", "/api/ai/runs", Json.write(run("audit", "fake-audit")), 400).contains("already"), "unchanged code is not audited twice");
 
         String md = text("GET", "/api/code/issues/" + sqli.path("id").asText() + "/report?lang=ko", null, 200);
@@ -228,6 +254,7 @@ class BountyE2eTest {
         assertEquals(total - 1, again.path("audited").asInt(), "everything but the lazy script, which this session has not loaded");
         assertEquals(3, again.path("issues").size());
         assertEquals("false-positive", api("GET", "/api/code/issues/" + xss.path("id").asText(), null).path("status").asText());
+        assertEquals(marked(code), marked(api("GET", "/api/code/issues/" + xss.path("id").asText() + "/code", null)), "the place is found again");
     }
 
     // ------------------------------------------------------------------ advice
