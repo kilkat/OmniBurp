@@ -33,6 +33,7 @@ public class OmniBurpExtension implements BurpExtension {
         api.proxy().registerResponseHandler(collector);
         api.proxy().registerWebSocketCreationHandler(collector);
         api.scope().registerScopeChangeHandler(change -> collector.scopeChanged());
+        core.scopeCheck = collector::inScope;
         core.historyImport = () -> collector.requestImport(true);
         collector.requestImport(false);   // traffic already in the project
 

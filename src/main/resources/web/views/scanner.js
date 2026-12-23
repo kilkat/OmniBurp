@@ -260,26 +260,7 @@
   async function showFinding(jobId, fid) {
     let f;
     try { f = await OB.api(`/api/scan/jobs/${jobId}/findings/${fid}`); } catch (e) { return OB.fail(e); }
-    const extra = f.extra ? Object.entries(f.extra).map(([k, v]) => `<dt>${OB.esc(k)}</dt><dd class="mono small">${OB.esc(v)}</dd>`).join('') : '';
-    OB.modal(`${f.severity.toUpperCase()} · ${f.title}`, `
-      <dl class="kv mb-2">
-        <dt>Check</dt><dd>${OB.esc(f.checkName)} <span class="text-body-secondary">(${OB.esc(f.category)})</span> · confidence <b>${OB.esc(f.confidence)}</b></dd>
-        ${f.url ? `<dt>URL</dt><dd class="mono small">${f.method ? OB.esc(f.method) + ' ' : ''}${OB.esc(f.url)}</dd>` : ''}
-        ${f.location ? `<dt>Where</dt><dd class="mono small">${OB.esc(f.location)}</dd>` : ''}
-        ${f.payload ? `<dt>Payload</dt><dd class="mono small">${OB.esc(f.payload)}</dd>` : ''}
-        ${extra}</dl>
-      ${f.detail ? `<div class="mb-2">${OB.esc(f.detail).replace(/\n/g, '<br>')}</div>` : ''}
-      ${f.evidence ? `<div class="form-label">Evidence</div>${OB.raw(f.evidence)}` : ''}
-      ${f.remediation ? `<div class="alert alert-secondary small mt-2 mb-2"><b>Remediation:</b> ${OB.esc(f.remediation)}</div>` : ''}
-      ${f.endpointId ? `<div class="d-flex gap-2 mb-2"><button class="btn btn-sm btn-outline-secondary" id="sf-ep">Open endpoint</button>
-        <button class="btn btn-sm btn-outline-secondary" id="sf-fuzz">Fuzz this endpoint</button></div>` : ''}
-      ${f.request || f.response ? OB.reqResp(f.request || '', f.response || '') : ''}`);
-    const body = document.getElementById('ob-modal-body');
-    const close = () => bootstrap.Modal.getInstance(document.getElementById('ob-modal')).hide();
-    const ep = body.querySelector('#sf-ep');
-    if (ep) ep.addEventListener('click', () => { close(); OB.go('endpoints', { id: f.endpointId }); });
-    const fz = body.querySelector('#sf-fuzz');
-    if (fz) fz.addEventListener('click', () => { close(); OB.go('fuzzer', { ids: [f.endpointId] }); });
+    OB.showFinding(f);
   }
 
   async function refreshJobs() {

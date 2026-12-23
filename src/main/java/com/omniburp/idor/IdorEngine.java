@@ -321,7 +321,7 @@ public class IdorEngine {
     }
 
     /** Replaces the base request's credentials with the session's. */
-    static RawRequest apply(RawRequest base, IdorSession s) {
+    public static RawRequest apply(RawRequest base, IdorSession s) {
         RawRequest r = base.copy();
         List<String> drop = new ArrayList<>();
         for (Header h : r.headers) if (AuthDetector.isAuthHeader(h.name) && !h.name.equalsIgnoreCase("Cookie")) drop.add(h.name);

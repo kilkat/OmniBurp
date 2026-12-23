@@ -34,6 +34,8 @@
 | nuclei | 3.11.1 | MIT | 사용자 환경에 설치, 템플릿은 별도(MIT) |
 | SSTImap | 1.x (git HEAD) | GPL-3.0 | 소스를 포함하거나 링크하지 않고 외부 프로세스로만 호출, 의존성은 도구 전용 venv |
 | sqlmap | 1.x (git HEAD) | GPL-2.0 | 외부 프로세스로만 호출 |
+| Claude Code (`claude`) | 2.1.355 | Anthropic 약관 | 선택 사항. AI 오케스트레이터가 외부 프로세스로 실행, 번들하지 않음 |
+| Codex CLI (`codex`) | 0.167.0-alpha.3.2 | Apache-2.0 | 선택 사항. AI 오케스트레이터가 외부 프로세스로 실행, 번들하지 않음 |
 | ysoserial | 릴리스 최신 | MIT | 릴리스 jar를 다운로드해 외부 프로세스로만 호출, 번들하지 않음 |
 
 ## 빌드 도구

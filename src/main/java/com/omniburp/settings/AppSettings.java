@@ -31,6 +31,20 @@ public class AppSettings {
          */
         public String captureMode = "scope";
 
+        /** AI layer. */
+        public String aiProvider = "claude";
+        public String aiClaudeModel = "claude-opus-5-6";
+        public String aiCodexModel = "gpt-6-astra";
+        public String aiClaudeEffort = "high";
+        public String aiCodexEffort = "high";
+        /** Codex --cyber-access-program value, or "" to let the account decide. */
+        public String aiCodexProgram = "";
+        public String claudePath = "";
+        public String codexPath = "";
+        public int aiMaxRequests = 3000;
+        public int aiMaxMinutes = 30;
+        /** Mask session cookies, tokens and passwords before captured traffic is shown to a model. */
+        public boolean aiRedact = true;
     }
 
     private final SettingsStore store;
@@ -69,6 +83,8 @@ public class AppSettings {
         if (d.rate < 0) throw new IllegalArgumentException("rate must be >= 0");
         if (d.proxyHost == null || d.proxyHost.isBlank()) d.proxyHost = "127.0.0.1";
         if (!Set.of("scope", "all", "api").contains(d.captureMode)) throw new IllegalArgumentException("captureMode must be scope, all or api");
+        if (d.aiMaxRequests < 1 || d.aiMaxRequests > 1_000_000) throw new IllegalArgumentException("aiMaxRequests must be 1-1000000");
+        if (d.aiMaxMinutes < 1 || d.aiMaxMinutes > 600) throw new IllegalArgumentException("aiMaxMinutes must be 1-600");
         data = d;
         store.save(Json.write(data));
         return get();

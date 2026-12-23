@@ -18,8 +18,13 @@ public final class Procs {
 
     /** Runs a command, merging stderr into stdout, with a timeout. */
     public static Run run(List<String> cmd, Path cwd, long timeoutSec) {
+        return run(cmd, cwd, env -> { }, timeoutSec);
+    }
+
+    public static Run run(List<String> cmd, Path cwd, Consumer<java.util.Map<String, String>> env, long timeoutSec) {
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
+            env.accept(pb.environment());
             if (cwd != null) pb.directory(cwd.toFile());
             Process p = pb.start();
             p.getOutputStream().close();
@@ -116,6 +121,23 @@ public final class Procs {
         p.getOutputStream().close();
         pump(p.getInputStream(), stdout, "omniburp-stdout");
         pump(p.getErrorStream(), stderr, "omniburp-stderr");
+        return p;
+    }
+
+    /** Starts a process, writes {@code stdin} to it and streams its output lines. {@code env} edits the inherited environment. */
+    public static Process converse(List<String> cmd, Path cwd, Consumer<java.util.Map<String, String>> env, String stdin,
+                                   Consumer<String> stdout, Consumer<String> stderr) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        env.accept(pb.environment());
+        if (cwd != null) pb.directory(cwd.toFile());
+        Process p = pb.start();
+        pump(p.getInputStream(), stdout, "omniburp-stdout");
+        pump(p.getErrorStream(), stderr, "omniburp-stderr");
+        try (var o = p.getOutputStream()) {
+            o.write(stdin.getBytes(StandardCharsets.UTF_8));
+        } catch (java.io.IOException ignored) {
+            // the process ended before reading its input; its output says why
+        }
         return p;
     }
 

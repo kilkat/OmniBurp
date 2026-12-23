@@ -19,6 +19,8 @@
     OB.$(root, '#st-sqlmap').value = s.sqlmapPath || '';
     OB.$(root, '#st-ysoserial').value = s.ysoserialPath || '';
     OB.$(root, '#st-java').value = s.javaPath || '';
+    OB.$(root, '#st-claude').value = s.claudePath || '';
+    OB.$(root, '#st-codex').value = s.codexPath || '';
     OB.$(root, '#st-python').value = s.pythonPath || '';
     OB.$(root, '#st-capture').value = s.captureMode;
     OB.$(root, '#st-threads').value = s.threads;
@@ -61,6 +63,7 @@
       ffufPath: OB.$(root, '#st-ffuf').value.trim(), nucleiPath: OB.$(root, '#st-nuclei').value.trim(),
       sstimapPath: OB.$(root, '#st-sstimap').value.trim(), sqlmapPath: OB.$(root, '#st-sqlmap').value.trim(),
       ysoserialPath: OB.$(root, '#st-ysoserial').value.trim(), javaPath: OB.$(root, '#st-java').value.trim(), pythonPath: OB.$(root, '#st-python').value.trim(),
+      claudePath: OB.$(root, '#st-claude').value.trim(), codexPath: OB.$(root, '#st-codex').value.trim(),
       captureMode: OB.$(root, '#st-capture').value,
       threads: n('#st-threads'), rate: n('#st-rate'), timeoutSec: n('#st-timeout'),
     };
@@ -125,6 +128,8 @@
               <div class="col-12"><div class="form-label">${OB.t('ysoserial-all.jar (file or folder)')}</div><input class="form-control mono" id="st-ysoserial" placeholder="~/.omniburp/tools/ysoserial/ysoserial-all.jar"></div>
               <div class="col-12"><div class="form-label">${OB.t('Java launcher (for ysoserial; empty = this JVM / PATH)')}</div><input class="form-control mono" id="st-java" placeholder="java"></div>
               <div class="col-12"><div class="form-label">${OB.t('Python interpreter')}</div><input class="form-control mono" id="st-python" placeholder="python3 / python on PATH (the Windows Store stub is skipped)"></div>
+              <div class="col-12"><div class="form-label">Claude Code (claude)</div><input class="form-control mono" id="st-claude" placeholder="PATH, ~/.local/bin, editor extensions, Claude desktop"></div>
+              <div class="col-12"><div class="form-label">GPT Codex (codex)</div><input class="form-control mono" id="st-codex" placeholder="PATH, ~/.codex, editor extensions"></div>
             </div></div></div>
           </div>
         </div>`;

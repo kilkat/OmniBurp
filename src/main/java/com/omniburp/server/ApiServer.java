@@ -217,6 +217,12 @@ public class ApiServer {
         routes.add(new Route("DELETE", Pattern.compile(re), h));
     }
 
+    private com.omniburp.ai.AiRun aiRun(Ctx c) {
+        com.omniburp.ai.AiRun r = core.ai.get(c.param(0));
+        if (r == null) throw new HttpError(404, "Unknown run");
+        return r;
+    }
+
     private void registerRoutes() {
         // ---- status / collection
         get("/api/health", c -> Json.obj().put("ok", true).put("name", com.omniburp.Version.NAME)
@@ -341,6 +347,22 @@ public class ApiServer {
         });
         get("/api/fuzz/jobs/([^/]+)/results/(\\d+)", c -> core.fuzz.detail(c.param(0), Integer.parseInt(c.param(1))));
         post("/api/fuzz/jobs/([^/]+)/cancel", c -> Json.obj().put("ok", core.fuzz.cancel(c.param(0))));
+
+        // ---- AI orchestrator
+        get("/api/ai/providers", c -> core.ai.providers("1".equals(c.q("refresh"))));
+        post("/api/ai/runs", c -> core.ai.view(core.ai.submit(c.json()), 0));
+        get("/api/ai/runs", c -> core.ai.summaries());
+        get("/api/ai/runs/([^/]+)", c -> core.ai.view(aiRun(c), c.qi("since", 0)));
+        get("/api/ai/runs/([^/]+)/findings/([^/]+)", c -> {
+            Finding f = aiRun(c).finding(c.param(1));
+            if (f == null) throw new HttpError(404, "Unknown finding");
+            return f;
+        });
+        post("/api/ai/runs/([^/]+)/cancel", c -> Json.obj().put("ok", core.ai.cancel(c.param(0))));
+        post("/api/ai/clear", c -> {
+            core.ai.clearFinished();
+            return Json.obj().put("ok", true);
+        });
 
         // ---- IDOR / sessions
         get("/api/rbac/sessions", c -> core.idor.sessions());

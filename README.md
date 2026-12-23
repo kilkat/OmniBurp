@@ -2,13 +2,14 @@
 
 Burp Suite(Montoya API) 확장. 프록시를 지나는 트래픽 중 **타깃 스코프에 포함된 모든 통신**을 수집해 **OpenAPI 3.0** 명세로 정리하고,
 로컬 브라우저 대시보드에서 엔드포인트 탐색, 통합 스캐너(체크박스로 점검 항목 선택), 퍼징(ffuf), JWT 분석·위조,
-매직 디코더, 호출 흐름 분석을 수행합니다.
+매직 디코더, 호출 흐름 분석을 수행합니다. **Claude Code**나 **GPT Codex**를 연결하면 AI 모델이 이 도구들을 직접 골라 실행합니다.
 
 | 뷰 | 내용 |
 |---|---|
 | Overview | 수집 통계, 메서드/상태/호스트 분포, 플래그 요약 |
 | Endpoints | 경로 템플릿(`/users/{userId}`), 파라미터·스키마·응답 샘플, 종류(API·GraphQL·SOAP·WebSocket·스트림·페이지·정적·프리플라이트)와 플래그 필터, WebSocket 메시지 기록, 프록시 기록 가져오기 |
 | Fuzzer | 삽입 지점 선택(`${fuzz}` 미리보기) → 페이로드(사전/브루트/표현식/**스마트**) → 매처/필터 → ffuf 또는 내장 엔진 실행 → 이상 응답을 신호·점수로 정렬 |
+| **AI orchestrator** | Claude Code / GPT Codex와 모델 선택(CVP·Daybreak 포함) → 모델이 계획을 세우고 점검·스마트 퍼징·단일 요청을 골라 실행 → 증거가 있는 취약점만 보고 |
 | **Scanner** | 대상 선택 → 취약점 분류별 체크박스로 점검 선택(옵션은 인라인) → 한 작업에서 순차 실행 → 결과 하나로 병합(심각도·점검·검색 필터, 요청/응답 상세) |
 | JWT | 트래픽에서 관찰된 토큰 목록, 디코드, 헤더/페이로드 편집 후 재서명(HS/RS/PS/ES/none, 키 생성), 검증, 약한 시크릿 크랙, 공격 변형 생성, 캡처 요청에 재전송 |
 | Decoder | 매직 디코드(URL·Base64/URL-safe·Hex·HTML·유니코드 이스케이프·gzip/zlib·Base32·JWT 중첩 자동 해제, 직렬화 포맷 탐지) + 수동 변환 체인. 요청/응답 뷰어에서 텍스트를 선택하면 **Decode selection** 버튼 표시 |
@@ -16,7 +17,7 @@ Burp Suite(Montoya API) 확장. 프록시를 지나는 트래픽 중 **타깃 �
 | Export | OpenAPI YAML/JSON 미리보기·다운로드(호스트/엔드포인트 선택) |
 | Settings | 프록시(Burp 포트 자동 감지), 도구 경로·버전, 원클릭 설치, 스레드/레이트/타임아웃 |
 
-사이드바는 **Attack**(Scanner, Fuzzer) · **Utilities**(JWT, Decoder) · **Analysis**(Flow, Export) · **System**으로 묶여 있으며,
+사이드바는 **Attack**(AI orchestrator, Scanner, Fuzzer) · **Utilities**(JWT, Decoder) · **Analysis**(Flow, Export) · **System**으로 묶여 있으며,
 새 점검 기능은 사이드바가 아니라 Scanner의 체크박스 목록에 추가됩니다.
 
 ### Scanner 점검 목록
@@ -113,6 +114,42 @@ scripts/build.sh
 `reflected-html`, `other-object`, `open-redirect`, `slow`, `rare-response` 같은 신호와 점수가 붙습니다. SQL 페이로드에는 `OR` 조건을 넣지 않아
 UPDATE/DELETE 문의 조건이 넓어지지 않습니다.
 
+### AI 오케스트레이터
+
+컴퓨터에 설치된 AI CLI를 화면 없이 실행하고, OmniBurp가 여는 로컬 MCP 서버에만 연결합니다. 모델은 수집된 통신을 읽고 계획을 세운 뒤
+엔드포인트마다 필요한 도구를 고릅니다.
+
+1. CLI에 한 번 로그인합니다. OmniBurp는 로그인 정보를 읽거나 저장하지 않습니다.
+
+   ```powershell
+   claude auth login
+   ```
+
+   ```powershell
+   codex login
+   ```
+
+2. **AI orchestrator**에서 대상(타깃 스코프 전체 또는 직접 선택), 모델, 집중할 내용, 요청 수·시간 한도를 정하고 시작합니다.
+3. 계획, 도구 호출, 발견 항목이 실시간으로 표시됩니다. 발견 항목마다 증거가 된 요청과 응답이 붙습니다.
+
+| 제공자 | 모델 | 보안 작업용 접근 |
+|---|---|---|
+| Claude Code | Opus 5.6, Sonnet 5.6, Mythos 5.2, Fable 5.2, Haiku 5.5, 또는 ID 직접 입력 | **CVP**(Cyber Verification Program): 전용 모델 ID는 없고, Anthropic이 조직을 인증하면 같은 모델이 보안 작업을 덜 거절합니다 |
+| GPT Codex | 로그인한 계정에서 쓸 수 있는 모델 목록을 자동으로 읽음, 또는 ID 직접 입력 | **Daybreak**: 모델과 함께 사이버 액세스 프로그램(`daybreak_blue` 등)을 고릅니다. `gpt-daybreak-blue-latest`는 ChatGPT 로그인으로는 쓸 수 없고 OpenAI API 키 로그인이 필요합니다 |
+
+모델이 쓸 수 있는 도구: 엔드포인트 조회, 점검 목록·실행(내장 점검과 sqlmap·SSTImap·nuclei·ysoserial), 스마트 퍼징(자동 세트 또는 모델이 만든 페이로드),
+단일 요청 전송, 디코드, 계획 갱신, 취약점 보고.
+
+다음 제한은 프롬프트가 아니라 서버에서 강제합니다.
+
+- 선택한 대상(선택하지 않으면 타깃 스코프 안)만 테스트할 수 있고, 호스트는 바꿀 수 없습니다.
+- DELETE·삭제·로그아웃처럼 파괴적으로 보이는 요청은 허용하지 않으면 거부합니다. 이름과 메서드로 판단하므로 놓칠 수 있습니다. 운영 환경에서는 대상을 직접 고르세요.
+- 요청 수와 시간 한도를 넘으면 작업을 멈춥니다. 외부 도구가 보내는 요청은 셀 수 없어 한도에 포함되지 않습니다.
+- 모델은 외부 도구의 자유 입력 옵션(명령줄로 전달되는 값)을 바꿀 수 없고, CLI의 셸·파일·웹 도구는 꺼져 있습니다.
+- 보고하려면 실제로 주고받은 요청을 증거로 지정해야 합니다.
+
+> 실행하는 동안 대상의 요청과 응답이 Anthropic 또는 OpenAI로 전송됩니다. 쿠키, 토큰, 비밀번호는 기본으로 가려서 보내지만 개인정보 같은 본문 내용은 가리지 않습니다.
+
 대시보드는 `127.0.0.1`의 17860–17862 포트(모두 사용 중이면 임의 포트)에서 열립니다.
 
 ## 개발용 서버 (Burp 없이)
@@ -152,6 +189,7 @@ Settings 뷰의 **Install** 버튼은 위 방식으로 설치를 시도합니다
 - 대시보드는 루프백에만 바인딩됩니다.
 - 모든 `/api/*` 요청은 무작위 토큰(`X-OmniBurp-Token` 헤더 또는 `?t=`)이 필요합니다.
 - `Host` 헤더를 검사해 DNS 리바인딩을 차단합니다.
+- AI용 MCP 서버는 별도 루프백 포트에서 열리며, 실행마다 새로 만드는 토큰이 있어야 하고 실행이 끝나면 토큰이 무효가 됩니다. 브라우저에서 온 요청은 거부합니다.
 - CSP `script-src 'self'` — 인라인 스크립트 없음, 프런트엔드 라이브러리는 jar에 포함(외부 CDN 미사용).
 - 스캔/퍼징은 **허가받은 대상에만** 사용하세요.
 
@@ -162,6 +200,7 @@ com.omniburp
 ├─ OmniBurpExtension / OmniBurpCore / DevServer
 ├─ collect   트래픽 정규화, 경로 템플릿, 스키마 추론, 인증 감지, ApiRepository
 ├─ openapi   OpenAPI 3.0.3 내보내기
+├─ ai        Claude Code·Codex 실행, MCP 서버와 도구, 한도·마스킹
 ├─ fuzz      삽입 지점, 페이로드 생성, 매처, ffuf 엔진
 ├─ idor      세션 교체·ID 치환 엔진, 유사도
 ├─ scan      ScanCheck 플러그인, ScanManager(작업·병합), Finding, OptionSpec
@@ -209,6 +248,8 @@ com.omniburp
 - `E2eLocalServerTest` — 실제 대시보드 서버(토큰·Host 검사, 자산, 수집, 내보내기, 설정, Scanner 카탈로그/검증, IDOR 점검, 흐름)
 - `LabE2eTest` — 취약 랩 대상 기능별 E2E: 수집 플래그·토큰 추적, SQLi, SSTI, 프로토타입 오염, 역직렬화, 프레임워크 노출, JWT 점검,
   JWT 도구(크랙·위조·재전송·RS/ES 서명), 디코더, IDOR, 다중 점검 병합 — 각 점검은 안전한 비교 대상에서 오탐이 없어야 통과
+- `AiToolsTest` — AI가 쓰는 도구의 제한: 대상, 파괴적 요청, 한도, 옵션, 인증 정보 마스킹, 증거 확인, MCP 인증
+- `AiOrchestratorE2eTest` — 두 CLI를 흉내 내는 실제 자식 프로세스로 실행부터 발견 항목까지 확인 (AI 서비스에는 접속하지 않음)
 - `ExternalToolsE2eTest` — 실제 nuclei·sqlmap·SSTImap을 테스트 프록시 경유로 랩에 실행 (도구가 없으면 건너뜀)
 - `FfufFlowTest` — 실제 ffuf를 테스트 프록시 경유로 실행 (ffuf 없으면 건너뜀)
 

@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /** Runs an external tool for a check: logs the command, streams output, honours cancellation. */
-final class ToolRunner {
+public final class ToolRunner {
     private ToolRunner() {}
 
     static int run(ScanContext ctx, List<String> cmd, Path cwd, Map<String, String> env, Consumer<String> stdout) throws Exception {
@@ -40,7 +40,7 @@ final class ToolRunner {
         return s == null ? "" : s.replaceAll("\\u001B\\[[;\\d]*[A-Za-z]", "");
     }
 
-    static void deleteTree(Path dir) {
+    public static void deleteTree(Path dir) {
         if (dir == null) return;
         try (var w = Files.walk(dir)) {
             w.sorted(Comparator.reverseOrder()).forEach(f -> f.toFile().delete());

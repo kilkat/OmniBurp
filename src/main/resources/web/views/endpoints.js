@@ -88,6 +88,7 @@
         <div class="d-flex gap-2 mb-3 flex-wrap">
           <button class="btn btn-sm btn-accent" data-act="scanner">${OB.t('Scan')}</button>
           <button class="btn btn-sm btn-outline-secondary" data-act="fuzzer">${OB.t('Fuzz')}</button>
+          <button class="btn btn-sm btn-outline-secondary" data-act="ai">${OB.t('AI test')}</button>
           ${(e.flags || []).includes('jwt') ? '<button class="btn btn-sm btn-outline-secondary" data-act="jwt">JWT</button>' : ''}
           <button class="btn btn-sm btn-outline-secondary" data-act="flow">${OB.t('Flow')}</button>
           <a class="btn btn-sm btn-outline-secondary" target="_blank" href="${OB.withToken('/api/openapi.yaml?download=1&ids=' + e.id)}">OpenAPI</a></div>

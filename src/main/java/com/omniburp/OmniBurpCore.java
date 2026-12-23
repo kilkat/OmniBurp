@@ -1,5 +1,6 @@
 package com.omniburp;
 
+import com.omniburp.ai.AiOrchestrator;
 import com.omniburp.collect.ApiRepository;
 import com.omniburp.fuzz.FuzzEngine;
 import com.omniburp.idor.IdorEngine;
@@ -26,6 +27,7 @@ import com.omniburp.tools.Toolchain;
 
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Wires every component together. Shared by the Burp extension and the standalone DevServer. */
@@ -38,12 +40,15 @@ public class OmniBurpCore {
     public final IdorEngine idor;
     public final ScanManager scans;
     public final HttpSender sender;
+    public final AiOrchestrator ai;
     public final ApiServer server;
     /** "burp" inside Burp Suite, "dev" for the standalone DevServer. */
     public final String mode;
     private final Consumer<String> log;
     /** Re-reads Burp's proxy history into the repository; null outside Burp. */
     public volatile Runnable historyImport;
+    /** Burp's current scope verdict for a URL (null = no scope defined); always null outside Burp. */
+    public volatile Function<String, Boolean> scopeCheck = url -> null;
 
     public OmniBurpCore(String mode, SettingsStore store, HttpSender sender, Supplier<List<String>> burpOptions, Consumer<String> log) {
         this.mode = mode;
@@ -68,6 +73,7 @@ public class OmniBurpCore {
         scans.register(new YsoserialCheck(toolchain));
         scans.register(new FrameworkCheck());
         scans.register(new NucleiCheck(toolchain));
+        this.ai = new AiOrchestrator(this);
         this.server = new ApiServer(this);
     }
 
@@ -99,6 +105,7 @@ public class OmniBurpCore {
 
     public void stop() {
         server.stop();
+        ai.shutdown();
         fuzz.shutdown();
         idor.shutdown();
         scans.shutdown();

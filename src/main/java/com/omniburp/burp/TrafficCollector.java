@@ -122,7 +122,7 @@ public class TrafficCollector implements ProxyRequestHandler, ProxyResponseHandl
     }
 
     /** Burp's verdict, or null while no scope is defined. */
-    private Boolean inScope(String url) {
+    public Boolean inScope(String url) {
         if (Boolean.FALSE.equals(scopeDefined)) return null;
         try {
             boolean in = api.scope().isInScope(url);

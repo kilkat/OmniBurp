@@ -377,6 +377,47 @@
     'built-in engine': '내장 엔진',
     'Smart payloads run one point at a time.': '스마트 페이로드는 한 번에 한 지점씩 실행합니다.',
     'Payloads are chosen per insertion point from its name, value and type, encoded for their position, and every response is compared with the original one. Tick sets to override the choice.':
-      '삽입 지점의 이름, 값, 타입에 맞는 페이로드를 골라 위치에 맞게 인코딩하고, 모든 응답을 원본 응답과 비교합니다. 직접 고르려면 세트를 체크하세요.'
+      '삽입 지점의 이름, 값, 타입에 맞는 페이로드를 골라 위치에 맞게 인코딩하고, 모든 응답을 원본 응답과 비교합니다. 직접 고르려면 세트를 체크하세요.',
+
+    // AI orchestrator
+    'AI orchestrator': 'AI 오케스트레이터',
+    'AI test': 'AI 테스트',
+    'The model reads the collected traffic, plans the test, picks checks and fuzz payloads per endpoint, and reports only what it proved.':
+      '모델이 수집된 통신을 읽고 테스트를 계획한 뒤, 엔드포인트마다 점검 항목과 퍼즈 페이로드를 골라 실행하고, 증명한 취약점만 보고합니다.',
+    "Everything collected in Burp's target scope": 'Burp 타깃 스코프에서 수집한 전체',
+    'Selected endpoints only': '선택한 엔드포인트만',
+    '{n} endpoint(s) in scope': '스코프 내 엔드포인트 {n}개',
+    'Model': '모델', 'Effort': '추론 강도', 'default': '기본값', 'Other models': '그 외 모델', 'ready': '사용 가능', 'not signed in': '로그인 필요',
+    'Run once in a terminal:': '터미널에서 한 번 실행하세요:',
+    'check again': '다시 확인',
+    'CVP (Cyber Verification Program)': 'CVP (Cyber Verification Program)',
+    'Daybreak (cyber access)': 'Daybreak (사이버 액세스)',
+    'Enter a model id…': '모델 ID 직접 입력…',
+    'Cyber access program': '사이버 액세스 프로그램',
+    'account default': '계정 기본값',
+    'CVP has no model ids of its own: once Anthropic has verified your organization, these models refuse less security work.':
+      'CVP 전용 모델 ID는 따로 없습니다. Anthropic의 조직 인증을 받으면 이 모델들이 보안 작업을 거절하는 일이 줄어듭니다.',
+    'With a ChatGPT sign-in, pick a GPT model here and the daybreak_blue program. gpt-daybreak-blue-latest needs an API key sign-in. OpenAI rejects runs the account has no access to.':
+      'ChatGPT 로그인이라면 GPT 모델과 daybreak_blue 프로그램을 함께 고르세요. gpt-daybreak-blue-latest는 API 키 로그인이 필요합니다. 계정에 권한이 없으면 OpenAI가 실행을 거부합니다.',
+    'Requests and responses of the targets are sent to {v} while the run is active.': '실행하는 동안 대상의 요청과 응답이 {v}로 전송됩니다.',
+    'Instructions and limits': '지시와 한도',
+    'What should it focus on? (optional)': '무엇에 집중할까요? (선택)',
+    'Example: look for access to other users’ orders and for injection in the search. Accounts: alice is a normal user.':
+      '예: 다른 사용자의 주문에 접근할 수 있는지, 검색에 인젝션이 있는지 확인해줘. alice는 일반 사용자 계정이야.',
+    'Request budget': '요청 수 한도',
+    'Time limit (min)': '시간 한도 (분)',
+    'Allow external tools (sqlmap, SSTImap, nuclei, ysoserial); their requests are not counted in the budget':
+      '외부 도구 허용 (sqlmap, SSTImap, nuclei, ysoserial). 이 도구들이 보내는 요청은 한도에 포함되지 않습니다',
+    'Allow destructive requests (DELETE, removal, logout)': '파괴적 요청 허용 (DELETE, 삭제, 로그아웃)',
+    'Mask cookies, tokens and passwords before they reach the model': '쿠키, 토큰, 비밀번호를 모델에 보내기 전에 가리기',
+    'I am authorized to test these targets': '이 대상을 테스트할 권한이 있습니다',
+    'Start AI test on {t} endpoint(s)': '엔드포인트 {t}개 AI 테스트 시작',
+    'AI test started': 'AI 테스트를 시작했습니다',
+    'AI runs': 'AI 실행', 'Clear finished': '완료 항목 지우기', 'Stop': '중지', 'Plan': '계획', 'Summary': '요약', 'Findings': '발견 항목', 'Timeline': '진행 기록',
+    'tokens': '토큰', 'running': '실행 중', 'Open job': '작업 열기',
+    'Stopped at the time limit; findings so far are kept.': '시간 한도에 도달해 중지했습니다. 그때까지의 발견 항목은 유지됩니다.',
+    'The request budget was used up.': '요청 수 한도를 모두 사용했습니다.',
+    'Choose targets and a model, then start. The plan, every tool call and the proven findings appear here.':
+      '대상과 모델을 고르고 시작하세요. 계획, 도구 호출 기록, 증명된 취약점이 여기에 표시됩니다.'
   };
 })();
