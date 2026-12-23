@@ -21,13 +21,14 @@ public final class DevServer {
             if (args[i].equals("--port") && i + 1 < args.length) port = Integer.parseInt(args[++i]);
             else if (args[i].equals("--no-demo")) demo = false;
         }
-        SettingsStore store = SettingsStore.file(ToolLocator.home().resolve(".omniburp").resolve("dev-settings.json"));
+        // apart from the projects of real assessments
+        SettingsStore store = SettingsStore.file(ToolLocator.home().resolve(".omniburp").resolve("dev-settings.json"), ToolLocator.home().resolve(".omniburp").resolve("dev"));
         OmniBurpCore[] holder = new OmniBurpCore[1];
         JdkHttpSender sender = new JdkHttpSender(() -> holder[0].settings.proxyAddress() == null ? null
                 : new java.net.InetSocketAddress(holder[0].settings.get().proxyHost, holder[0].settings.get().proxyPort));
         OmniBurpCore core = new OmniBurpCore("dev", store, sender, List::of, s -> System.out.println("[omniburp] " + s));
         holder[0] = core;
-        if (demo) DemoData.seed(core.repo, "https://shop.example.test");
+        if (demo && core.repo.endpoints().isEmpty()) DemoData.seed(core.repo, "https://shop.example.test");
         String url = core.start(port);
         System.out.println(Version.NAME + " DevServer " + Version.VERSION);
         System.out.println("Dashboard: " + url);

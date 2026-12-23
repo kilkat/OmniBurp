@@ -7,6 +7,7 @@ import com.omniburp.collect.ApiRepository;
 import com.omniburp.collect.ObservedExchange;
 import com.omniburp.collect.PathTemplater;
 import com.omniburp.model.Endpoint;
+import com.omniburp.project.Folder;
 import com.omniburp.util.Json;
 import com.omniburp.util.Text;
 
@@ -38,7 +39,8 @@ import java.util.regex.PatternSyntaxException;
 
 /**
  * The code that belongs to the targets: scripts and pages seen in traffic, originals recovered from source maps, and an optional
- * local source folder chosen by the operator. Bodies are kept here in full because the endpoint repository shortens them.
+ * local source folder chosen by the operator. Bodies are kept here in full because the endpoint repository shortens them. What came
+ * from traffic is saved with the project; the local folder is only read.
  */
 public final class CodeBase {
     private static final int MAX_TEXT = 6 * 1024 * 1024;
@@ -51,7 +53,25 @@ public final class CodeBase {
     private static final Pattern SECRET_FILE = Pattern.compile("(?i)\\.env.*|.*\\.(pem|key|p12|pfx|jks|keystore|kdbx|ovpn|ppk|crt|cer)|id_(rsa|dsa|ecdsa|ed25519).*|credentials.*|secrets?\\..*|\\.npmrc|\\.netrc|\\.pypirc|\\.git-credentials|\\.htpasswd");
     private static final Pattern INLINE = Pattern.compile("(?is)<script\\b([^>]*)>(.*?)</script\\s*>");
 
+    private static final String SUB = "code";
+
+    /** One saved file. */
+    private static final class Saved {
+        public String name;
+        public CodeFile.Source source;
+        public String origin;
+        public String lang;
+        public Boolean inScope;
+        public long ts;
+        /** Results of static analysis engines, which take long to repeat. */
+        public Map<String, List<CodeHit>> sast;
+        public String text;
+    }
+
     private final ApiRepository repo;
+    private final java.util.function.Consumer<String> log;
+    /** Changed on the worker thread only, so that code captured before a switch of projects stays with the earlier one. */
+    private volatile Folder saved = Folder.none();
     private final Map<String, CodeFile> files = new LinkedHashMap<>();
     private long trafficBytes;
     private final AtomicLong version = new AtomicLong();
@@ -66,11 +86,83 @@ public final class CodeBase {
         return t;
     }, new ThreadPoolExecutor.DiscardPolicy());
 
-    public CodeBase(ApiRepository repo) {
+    public CodeBase(ApiRepository repo, java.util.function.Consumer<String> log) {
         this.repo = repo;
+        this.log = log;
     }
 
+    /** Shows the code of another project. It is read and analysed in the background, see {@link #busy()}. */
+    public void open(Folder f) {
+        folder = null;
+        if (worker.getQueue().remainingCapacity() == 0) worker.getQueue().poll();
+        var switched = new java.util.concurrent.CountDownLatch(1);
+        worker.execute(() -> {
+            synchronized (files) {
+                files.clear();
+                trafficBytes = 0;
+            }
+            skippedSecret = skippedOther = 0;
+            saved = f;
+            version.incrementAndGet();
+            switched.countDown();
+            load(f);
+        });
+        try {
+            if (!switched.await(10, TimeUnit.SECONDS)) log.accept("The code of the project is shown as soon as earlier code has been read");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void load(Folder f) {
+        try {
+            for (String n : f.list(SUB, ".json")) {
+                if (saved != f || Thread.currentThread().isInterrupted()) return;
+                try {
+                    Saved s = Json.convert(f.read(SUB + "/" + n), Saved.class);
+                    if (s == null || s.text == null || s.source == null || s.name == null) throw new IOException("incomplete");
+                    CodeFile c = add(s.name, s.source, s.origin, s.lang, s.text, s.inScope, s.ts);
+                    if (c != null && s.sast != null) c.sast.putAll(s.sast);
+                } catch (IOException | RuntimeException e) {
+                    log.accept("Saved code " + n + " could not be read: " + e.getMessage());
+                }
+            }
+        } catch (IOException e) {
+            log.accept("Saved code could not be read: " + e.getMessage());
+        }
+        version.incrementAndGet();
+    }
+
+    private void save(CodeFile f) {
+        if (f.source == CodeFile.Source.FOLDER) return;
+        Saved s = new Saved();
+        s.name = f.name;
+        s.source = f.source;
+        s.origin = f.origin;
+        s.lang = f.lang;
+        s.inScope = f.inScope;
+        s.ts = f.ts;
+        s.sast = f.sast.isEmpty() ? null : f.sast;
+        s.text = f.text;
+        try {
+            saved.write(SUB + "/" + f.id + ".json", s);
+        } catch (IOException e) {
+            log.accept("Code could not be saved: " + e.getMessage());
+        }
+    }
+
+    private void forget(CodeFile f) {
+        try {
+            saved.delete(SUB + "/" + f.id + ".json");
+        } catch (IOException e) {
+            log.accept("Saved code could not be deleted: " + e.getMessage());
+        }
+    }
+
+    /** Files that were just captured are still saved. */
     public void shutdown() {
+        worker.shutdown();
+        com.omniburp.project.ResultStore.await(worker);
         worker.shutdownNow();
     }
 
@@ -160,11 +252,19 @@ public final class CodeBase {
 
     /** Stores and analyses one file; returns null when nothing changed. */
     private CodeFile add(String name, CodeFile.Source source, String origin, String lang, String text, Boolean in) {
+        return add(name, source, origin, lang, text, in, 0);
+    }
+
+    /** {@code ts}: when a saved file was captured; 0 for a new one. */
+    private CodeFile add(String name, CodeFile.Source source, String origin, String lang, String text, Boolean in, long ts) {
         String id = Text.shortId(source + "\n" + name);
         synchronized (files) {
             CodeFile old = files.get(id);
             if (old != null && old.text.equals(text)) {
-                old.inScope = in;
+                if (!java.util.Objects.equals(old.inScope, in)) {
+                    old.inScope = in;
+                    save(old);
+                }
                 return null;
             }
             // the same inline script on another page
@@ -176,6 +276,8 @@ public final class CodeBase {
         f.inScope = in;
         f.library = CodeAnalyzer.library(name);
         f.hits = CodeAnalyzer.analyse(f);
+        if (ts > 0) f.ts = ts;
+        List<CodeFile> dropped = new ArrayList<>();
         synchronized (files) {
             CodeFile old = files.remove(id);
             if (old != null && old.source != CodeFile.Source.FOLDER) trafficBytes -= old.size;
@@ -188,9 +290,12 @@ public final class CodeBase {
                     if (x.source == CodeFile.Source.FOLDER || x == f) continue;
                     trafficBytes -= x.size;
                     it.remove();
+                    dropped.add(x);
                 }
             }
         }
+        if (ts == 0) save(f);
+        dropped.forEach(this::forget);
         version.incrementAndGet();
         return f;
     }
@@ -199,17 +304,24 @@ public final class CodeBase {
     void sast(String engine, List<CodeFile> analysed, Map<CodeFile, List<CodeHit>> hits) {
         for (CodeFile f : analysed) {
             List<CodeHit> l = hits.get(f);
+            boolean changed = l != null || f.sast.containsKey(engine);
             if (l == null) f.sast.remove(engine);
             else f.sast.put(engine, List.copyOf(l));
+            if (changed) save(f);
         }
         version.incrementAndGet();
     }
 
-    /** Forgets code from traffic; the local folder stays. */
+    /** Deletes code from traffic; the local folder stays. */
     public void clear() {
         synchronized (files) {
             files.values().removeIf(f -> f.source != CodeFile.Source.FOLDER);
             trafficBytes = 0;
+        }
+        try {
+            saved.clear(SUB);
+        } catch (IOException e) {
+            log.accept("Saved code could not be deleted: " + e.getMessage());
         }
         version.incrementAndGet();
     }

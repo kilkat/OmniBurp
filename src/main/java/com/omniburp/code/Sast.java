@@ -78,6 +78,16 @@ public final class Sast {
         pool.shutdownNow();
     }
 
+    public boolean running() {
+        Run r = last;
+        return r != null && r.status.equals("running");
+    }
+
+    /** Forgets the last analysis when another project is opened; its results stay with the code. */
+    public void reset() {
+        last = null;
+    }
+
     public Run last() {
         return last;
     }

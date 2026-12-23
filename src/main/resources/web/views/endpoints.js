@@ -261,7 +261,7 @@
       });
       try {
         await load();
-        if (state.flag) applyFilter({ flag: state.flag });
+        if (state.flag || state.host) applyFilter({ flag: state.flag, host: state.host });
         if (state.id) showDetail(state.id, true);
       } catch (e) { OB.fail(e); }
     },

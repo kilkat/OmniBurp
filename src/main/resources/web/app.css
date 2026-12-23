@@ -18,6 +18,14 @@ body { font-size: .875rem; }
 .ob-brand:hover { color: var(--ob-accent); }
 .ob-logo { width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle, #fff 30%, var(--ob-accent) 32%); flex: 0 0 18px; }
 
+/* The project everything on the page belongs to. */
+.ob-project { display: block; padding: 7px 12px; margin-bottom: 10px; border: 1px solid var(--bs-border-color); border-radius: 8px;
+  color: var(--bs-emphasis-color); text-decoration: none; background: var(--bs-body-bg); }
+.ob-project small { display: block; font-size: .68rem; color: var(--bs-secondary-color); }
+.ob-project b { display: block; font-size: .88rem; }
+.ob-project:hover, .ob-project.active { border-color: var(--ob-accent); }
+.ob-project.active { box-shadow: inset 3px 0 0 var(--ob-accent); }
+
 /* Sidebar nav: big categories (sections) clearly separated from their sub-items. */
 .ob-nav { gap: 1px; }
 .ob-nav .nav-link { color: var(--bs-body-color); border-radius: 6px; padding: 6px 12px 6px 22px; font-size: .88rem; font-weight: 500;
@@ -122,6 +130,21 @@ mark.fz { background: var(--ob-accent); color: #fff; padding: 0 2px; border-radi
 .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
 
 .empty { color: var(--bs-secondary-color); text-align: center; padding: 26px 10px; }
+.job-card.found { outline: 2px solid var(--ob-accent); }
+.project-list { display: flex; flex-direction: column; gap: 8px; }
+.project-row { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--bs-border-color); border-radius: 8px;
+  background: var(--bs-body-bg); color: var(--bs-body-color); }
+.project-row:hover { background: var(--bs-tertiary-bg); }
+.project-row.on { border-color: var(--ob-accent); box-shadow: inset 3px 0 0 var(--ob-accent); }
+.project-row .chip { font-family: inherit; margin-bottom: 0; }
+.project-title { font-size: 1rem; margin: 0; font-weight: 650; min-width: 0; }
+.project-folder { border-top: 1px solid var(--bs-border-color-translucent); }
+.project-folder .head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 4px; border: 0; background: none; color: inherit; text-align: left; }
+.project-folder button.head:not(:disabled):hover, button.project-item:hover { background: var(--bs-tertiary-bg); }
+.project-folder .caret { width: 12px; flex: 0 0 12px; color: var(--bs-secondary-color); }
+.project-folder .items { margin: 0 0 6px 9px; border-left: 1px solid var(--bs-border-color); padding-left: 8px; max-height: 340px; overflow-y: auto; }
+.project-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 6px; border: 0; border-radius: 4px; background: none; color: inherit; text-align: left; font-size: .82rem; min-width: 0; }
+.project-item .when { margin-left: auto; white-space: nowrap; color: var(--bs-secondary-color); font-size: .76rem; }
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; font-size: .82rem; }
 .kv dt { color: var(--bs-secondary-color); font-weight: 600; }
 .kv dd { margin: 0; word-break: break-all; }
@@ -195,6 +218,10 @@ mark.fz { background: var(--ob-accent); color: #fff; padding: 0 2px; border-radi
 .ai-note { color: var(--bs-secondary-color); }
 .ai-text p, .ai-summary p { margin: 0 0 6px; } .ai-text ul, .ai-summary ul { margin: 0 0 6px; padding-left: 20px; }
 .ai-text h3, .ai-summary h3 { font-size: .92rem; font-weight: 650; margin: 8px 0 4px; }
+
+/* assessment report: the preview is a page of its own, always light like the document */
+.rp-preview { position: sticky; top: 12px; }
+.rp-preview iframe { width: 100%; height: calc(100vh - 170px); min-height: 480px; border: 0; border-radius: 0 0 8px 8px; background: #fff; }
 
 /* jwt / decoder */
 .jwt-token { font-family: var(--ob-mono); font-size: .78rem; word-break: break-all; }

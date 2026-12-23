@@ -289,7 +289,8 @@ public final class CodeView {
         int p = a;
         for (Secrets.Span s : f.spans()) {
             if (s.to() <= a || s.from() >= b) continue;
-            sb.append(f.text, p, Math.max(p, s.from())).append(s.shown());
+            sb.append(f.text, p, Math.max(p, s.from()));
+            if (s.from() >= a) sb.append(s.shown());   // a key of many lines is mentioned once
             p = s.to();
         }
         return sb.append(f.text, Math.min(p, b), b).toString();

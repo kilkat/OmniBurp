@@ -425,6 +425,16 @@
     });
   }
 
+  /** Lets {@code fn} run once at a time: calls that come in while it runs are answered by one more run. */
+  OB.single = function (fn) {
+    let now = null, next = null;
+    return function run() {
+      if (!now) { now = fn().finally(() => { now = null; }); return now; }
+      if (!next) next = now.catch(() => {}).then(() => { next = null; return run(); });
+      return next;
+    };
+  };
+
   /** Simple poller that only runs while the view is mounted. */
   OB.poller = function (fn, ms) {
     let timer = null, stopped = false;
@@ -450,9 +460,10 @@
     const view = OB.views[name] || OB.views.overview;
     const resolved = OB.views[name] ? name : 'overview';
     if (current && current.unmount) { try { current.unmount(); } catch (e) { console.error(e); } }
-    document.querySelectorAll('#ob-nav .nav-link').forEach((a) => a.classList.toggle('active', a.dataset.view === resolved));
-    const root = document.getElementById('ob-view');
-    root.innerHTML = '';
+    document.querySelectorAll('.ob-sidebar [data-view]').forEach((a) => a.classList.toggle('active', a.dataset.view === resolved));
+    // a container of its own, so that the listeners of a page end with it
+    const root = document.createElement('div');
+    document.getElementById('ob-view').replaceChildren(root);
     window.scrollTo(0, 0);
     current = view;
     currentName = resolved;
@@ -471,12 +482,84 @@
       : OB.t('No target scope is set in Burp, so only API-like calls are collected. Set a scope to collect everything in it.');
   };
 
+  // ------------------------------------------------------------------ project
+
+  /** The name of the project that exists before the operator makes one is translated. */
+  OB.isDefaultProject = (name) => /^Default project( \(\d+\))?$/.test(name);
+  OB.projectName = (name) => (OB.isDefaultProject(name) ? name.replace('Default project', OB.t('Default project')) : name);
+
+  /** Pages remember entries and choices of the project they were opened with, so they all start anew. */
+  OB.projectChanged = function (p) {
+    localStorage.removeItem('ob.ai.goal');
+    sessionStorage.setItem('ob.notice', OB.t('Project in use: {name}').replace('{name}', OB.projectName(p.name)));
+    location.reload();
+  };
+
+  let project = null;
+  function showProject(p) {
+    if (project && project.id !== p.id) { OB.projectChanged(p); return; }
+    project = p;
+    const el = document.getElementById('ob-project');
+    el.textContent = OB.projectName(p.name);
+    el.parentElement.title = OB.projectName(p.name);
+    document.getElementById('ob-banner').innerHTML = p.error ? `<div class="alert alert-danger m-3 mb-0 py-2 small">${OB.esc(OB.tx(p.error))}</div>` : '';
+  }
+
+  /**
+   * A list of results that never forgets: the newest ones are shown, older ones on request. {@code focus} is the id of a result
+   * that has to be among them. {@code key} is the data attribute of a card that holds its id.
+   */
+  OB.history = function (path, focus, key) {
+    const PAGE = 20;
+    let limit = PAGE, older = false, find = focus;
+    return {
+      get focus() { return focus; },
+      async load() {
+        if (find) {
+          const at = (await OB.api(path)).findIndex((x) => x.id === find);
+          if (at < 0) OB.toast(OB.t('This result was deleted.'), 'warning');
+          limit = Math.max(limit, at + 1);
+          find = null;
+        }
+        const l = await OB.api(`${path}?limit=${limit + 1}`);
+        older = l.length > limit;
+        return l.filter((x, i) => i < limit || x.status === 'running' || x.status === 'queued');
+      },
+      /** Offers the older ones below the cards, and shows the wanted result once. */
+      done(box, refresh) {
+        let b = box.querySelector('[data-older]');
+        if (!older) { if (b) b.remove(); } else if (!b) {
+          b = OB.el(`<button type="button" class="btn btn-sm btn-outline-secondary w-100 mt-3" data-older>${OB.t('Show older results')}</button>`);
+          b.addEventListener('click', () => { limit += PAGE; b.disabled = true; refresh().catch(OB.fail).finally(() => { b.disabled = false; }); });
+        }
+        if (older) box.appendChild(b);
+        const el = focus && box.querySelector(`[${key}="${CSS.escape(focus)}"]`);
+        if (el) { box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 12; el.classList.add('found'); }
+        focus = null;
+      },
+    };
+  };
+  OB.deleteButton = (id) => `<button type="button" class="btn btn-sm btn-outline-secondary" data-delete="${OB.esc(id)}">${OB.t('Delete')}</button>`;
+  /** Deletes one result ({@code path} with its id) or all finished ones; true when it was done. */
+  OB.deleteResult = async function (path) {
+    if (!confirm(OB.t('Delete this result? This cannot be undone.'))) return false;
+    try { await OB.api(path, { method: 'DELETE' }); return true; } catch (e) { OB.fail(e); return false; }
+  };
+  OB.deleteFinished = async function (path) {
+    if (!confirm(OB.t('Delete all finished results of this list from the project? This cannot be undone.'))) return false;
+    try {
+      const r = await OB.post(path);
+      OB.toast(OB.t('{n} result(s) deleted').replace('{n}', OB.fmt(r.deleted)), 'success');
+      return true;
+    } catch (e) { OB.fail(e); return false; }
+  };
+
   let lastVersion = null;
   async function pollStats() {
     try {
       const s = await OB.api('/api/stats');
+      showProject(s.project);
       document.getElementById('ob-live').innerHTML = `<span class="text-success">●</span> ${OB.t('live')} · ${OB.fmt(s.endpoints)} ${OB.t('endpoints')}`;
-      document.getElementById('ob-banner').innerHTML = '';
       if (lastVersion !== null && s.version !== lastVersion && current && current.onData) current.onData(s);
       lastVersion = s.version;
       OB.stats = s;
@@ -487,6 +570,8 @@
       }
     }
   }
+
+  OB.pollStats = pollStats;
 
   // theme
   function applyTheme(t) {
@@ -510,6 +595,9 @@
     window.addEventListener('hashchange', route);
     initSelectionDecode();
     route();
+    const notice = sessionStorage.getItem('ob.notice');
+    sessionStorage.removeItem('ob.notice');
+    if (notice) OB.toast(notice, 'success');
     pollStats();
     setInterval(pollStats, 2000);
   };

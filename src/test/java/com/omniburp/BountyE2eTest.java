@@ -23,6 +23,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
 
@@ -53,7 +54,7 @@ class BountyE2eTest {
     @BeforeAll
     void setUp() throws Exception {
         lab = new BountyLab();
-        store = SettingsStore.file(dir.resolve("data").resolve("settings.json"));
+        store = SettingsStore.file(dir.resolve("data").resolve("settings.json"), dir.resolve("data"));
         String cli = FakeCli.install(dir).toString();
         Path guide = Files.createDirectories(dir.resolve("audit-skill"));
         Files.writeString(guide.resolve("SKILL.md"), "Always check postMessage handlers.");
@@ -246,15 +247,78 @@ class BountyE2eTest {
         assertTrue(md.contains("## 재현 절차") && md.contains("curl -i") && md.contains("<secret-1>") && !md.contains("alice-3f9d2c71"), md);
         assertTrue(text("GET", "/api/ai/runs/" + r.path("id").asText() + "/report", null, 200).contains("## Unprotected user search"));
         assertTrue(text("GET", "/api/code/report", null, 200).contains("DOM XSS"));
+        assessmentReport(sqli.path("id").asText(), xss.path("id").asText());
 
         api("POST", "/api/code/issues/" + xss.path("id").asText(), "{\"status\":\"false-positive\"}");
+        JsonNode earlier = api("GET", "/api/report", null);
         core.stop();
         open();   // Burp was restarted
         JsonNode again = api("GET", "/api/code/audit", null);
-        assertEquals(total - 1, again.path("audited").asInt(), "everything but the lazy script, which this session has not loaded");
+        assertEquals(total, again.path("audited").asInt(), "captured code is kept too");
         assertEquals(3, again.path("issues").size());
         assertEquals("false-positive", api("GET", "/api/code/issues/" + xss.path("id").asText(), null).path("status").asText());
+        JsonNode later = api("GET", "/api/report", null);
+        assertEquals(earlier.path("findings").findValuesAsText("key"), later.path("findings").findValuesAsText("key"), "every result outlives the session");
+        assertTrue(titled(later, "CORS").size() == 1 && later.path("findings").size() > 3);
+        assertEquals("false-positive", report(later, "code-" + xss.path("id").asText()).path("state").asText());
         assertEquals(marked(code), marked(api("GET", "/api/code/issues/" + xss.path("id").asText() + "/code", null)), "the place is found again");
+    }
+
+    // ------------------------------------------------------------------ report
+
+    private static JsonNode report(JsonNode data, String key) {
+        for (JsonNode f : data.path("findings")) if (f.path("key").asText().equals(key)) return f;
+        throw new AssertionError(key + " is missing: " + data.path("findings").findValuesAsText("key"));
+    }
+
+    private static List<JsonNode> titled(JsonNode data, String part) {
+        List<JsonNode> l = new ArrayList<>();
+        for (JsonNode f : data.path("findings")) if (f.path("title").asText().contains(part)) l.add(f);
+        return l;
+    }
+
+    /** One report out of the scanner, the AI runs and the saved audits. */
+    private void assessmentReport(String proven, String open) throws Exception {
+        scan("cors", "{}", "/api/me", "/api/public", "/api/orders");   // found before: listed once
+        JsonNode run = until("/api/ai/runs/" + api("POST", "/api/ai/runs", Json.write(run("test", "fake-confirm"))).path("id").asText());
+        assertEquals("done", run.path("status").asText(), run.toPrettyString());
+        JsonNode d = api("GET", "/api/report", null);
+        assertFalse(d.toString().contains("alice-3f9d2c71"), "a report holds no credentials");
+        assertTrue(d.toString().contains("<secret-1>"));
+        assertEquals(0, d.path("running").asInt());
+
+        List<JsonNode> cors = titled(d, "CORS");
+        assertEquals(1, cors.size(), cors.toString());
+        List<JsonNode> confirmed = titled(d, "Any site can read the profile");
+        assertEquals(1, confirmed.size());
+        assertEquals(confirmed.get(0).path("key").asText(), cors.get(0).path("coveredBy").asText(), "the AI proved the scanner's result; the report shows one of them");
+        assertEquals("ai", confirmed.get(0).path("source").asText());
+        assertEquals("request", confirmed.get(0).path("state").asText());
+
+        assertEquals(1, titled(d, "Unprotected user search").size(), "a saved issue is not repeated as a finding of the run");
+        JsonNode sqli = report(d, "code-" + proven);
+        assertEquals("request", sqli.path("state").asText());
+        assertTrue(sqli.path("request").asText().contains("/api/internal/users") && sqli.path("response").asText().contains("root"), sqli.toString());
+        assertTrue(sqli.path("evidence").asText().contains("root"), sqli.toString());
+        JsonNode xss = report(d, "code-" + open);
+        assertEquals("code", xss.path("state").asText());
+        assertEquals(6, xss.path("line").asInt());
+        assertEquals(1, marked(xss).size(), "the code comes with the place marked");
+
+        String site = cors.get(0).path("site").asText();
+        assertTrue(site.matches("127\\.0\\.0\\.1:\\d+"), site);
+        assertEquals(List.of(site), d.path("sites").findValuesAsText("name"));
+        assertTrue(d.path("sites").get(0).path("current").asBoolean());
+        assertTrue(d.path("audited").path(site).asInt() >= 4, d.path("audited").toString());
+        for (JsonNode c : d.path("checks")) {
+            if (c.path("id").asText().equals("cors")) assertEquals(3, c.path("endpointIds").size(), "coverage counts an endpoint once");
+            if (c.path("id").asText().equals("sqlmap")) assertEquals(0, c.path("states").size(), "and says what was not run");
+        }
+
+        String doc = Json.write(Json.obj().put("lang", "ko").put("title", "점검").set("blocks", Json.arr().add(Json.obj().put("type", "h").put("level", 1).put("text", "<img src=x>"))));
+        assertTrue(text("POST", "/api/report/html", doc, 200).contains("&lt;img src=x&gt;"));
+        assertTrue(text("POST", "/api/report/docx", doc, 200).startsWith("PK"));
+        text("POST", "/api/report/pdf", doc, 404);
     }
 
     // ------------------------------------------------------------------ advice

@@ -261,10 +261,7 @@ final class AiTools {
     int used(AiRun run) {
         int n = run.direct.get();
         for (String id : List.copyOf(run.jobs)) {
-            ScanJob s = core.scans.get(id);
-            if (s != null) n += s.requests.get();
-            FuzzJob f = core.fuzz.get(id);
-            if (f != null) n += (int) f.sent;
+            n += core.scans.requests(id) + (int) core.fuzz.sent(id);
         }
         return n;
     }

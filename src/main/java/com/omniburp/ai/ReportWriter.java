@@ -46,7 +46,8 @@ public final class ReportWriter {
         return ko ? kr : en;
     }
 
-    private static String cwe(Finding f) {
+    /** The weakness a finding names, or the one its title suggests; empty when neither does. */
+    public static String cwe(Finding f) {
         String given = f.extra == null ? "" : f.extra.path("cwe").asText("");
         if (!given.isBlank()) return given;
         String s = (f.check + " " + f.title).toLowerCase(java.util.Locale.ROOT);

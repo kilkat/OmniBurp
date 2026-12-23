@@ -140,7 +140,7 @@ public class TrafficCollector implements ProxyRequestHandler, ProxyResponseHandl
     public void scopeChanged() {
         submit(() -> {
             refreshScope();
-            if (Boolean.TRUE.equals(scopeDefined)) importHistory(false);
+            if (Boolean.TRUE.equals(scopeDefined)) importHistory(false, 0);
         });
     }
 
@@ -275,17 +275,25 @@ public class TrafficCollector implements ProxyRequestHandler, ProxyResponseHandl
 
     /** Queues an import of the proxy history; {@code again} also re-reads messages that were already collected (and cleared). */
     public void requestImport(boolean again) {
-        submit(() -> importHistory(again));
+        submit(() -> importHistory(again, 0));
     }
 
-    private void importHistory(boolean again) {
+    /** Queues an import of the messages after {@code since}, which came in while OmniBurp was not loaded. */
+    public void importSince(long since) {
+        submit(() -> importHistory(false, since));
+    }
+
+    private void importHistory(boolean again, long since) {
         if (again) seen.clear();
         int n = 0;
         List<ProxyHttpRequestResponse> http = api.proxy().history();
         for (ProxyHttpRequestResponse h : http.subList(Math.max(0, http.size() - MAX_HISTORY), http.size())) {
             HttpRequest req = h.finalRequest();
             if (Boolean.FALSE.equals(inScope(req.url())) || (h.hasResponse() && h.response().statusCode() == 101)) continue;
-            ObservedExchange ex = convert(req, h.hasResponse() ? h.response() : null, millis(h.time()));
+            long ts = millis(h.time());
+            if (ts <= since) continue;
+            ObservedExchange ex = convert(req, h.hasResponse() ? h.response() : null, ts);
+            ex.imported = true;
             if (seen.contains(fingerprint(ex))) continue;
             record(ex);
             n++;
@@ -295,11 +303,16 @@ public class TrafficCollector implements ProxyRequestHandler, ProxyResponseHandl
         Map<Integer, WebSocketRecorder> recorders = new HashMap<>();
         for (var e : sockets.entrySet()) {
             for (ProxyWebSocketMessage m : e.getValue()) {
+                if (millis(m.time()) <= since) continue;
                 HttpRequest up = m.upgradeRequest();
                 boolean client = m.direction() == Direction.CLIENT_TO_SERVER;
                 String text = Bodies.text(m.payload().getBytes(), null);
                 if (Boolean.FALSE.equals(inScope(up.url())) || !seen.add(wsFingerprint(up.url(), client, text))) continue;
-                recorders.computeIfAbsent(e.getKey(), k -> new WebSocketRecorder(repo, convert(up, null, millis(m.time()))))
+                recorders.computeIfAbsent(e.getKey(), k -> {
+                    ObservedExchange handshake = convert(up, null, millis(m.time()));
+                    handshake.imported = true;
+                    return new WebSocketRecorder(repo, handshake);
+                })
                         .text(client, text, millis(m.time()));
                 n++;
             }

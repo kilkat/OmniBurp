@@ -1,0 +1,55 @@
+/* Assessment report: read on screen and printed on A4. */
+@page { size: A4; margin: 18mm 16mm 18mm; @bottom-center { content: counter(page) " / " counter(pages); font: 9px sans-serif; color: #868e96; } }
+@page :first { @bottom-center { content: ""; } }
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; background: #fff; color: #212529; font: 14px/1.65 "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+main { max-width: 900px; margin: 0 auto; padding: 40px 32px 60px; }
+h1, h2, h3, h4, h5 { line-height: 1.35; break-after: avoid; }
+h1 { font-size: 30px; margin: 0 0 40px; }
+h2 { font-size: 21px; margin: 48px 0 14px; padding-bottom: 6px; border-bottom: 2px solid #212529; }
+h3 { font-size: 16px; margin: 30px 0 10px; }
+h3.finding { font-size: 17px; margin-top: 44px; }
+h4 { font-size: 14px; margin: 20px 0 6px; }
+h5 { font-size: 13px; margin: 16px 0 6px; color: #495057; }
+p { margin: 0 0 10px; }
+p.muted { color: #6c757d; font-size: 13px; }
+p.label { margin: 12px 0 4px; font-size: 12.5px; font-weight: 700; color: #495057; break-after: avoid; }
+a { color: #1864ab; text-decoration: none; }
+code, pre, .mono, .code { font-family: Consolas, "D2Coding", "SFMono-Regular", Menlo, "Malgun Gothic", monospace; }
+p code { font-size: 12.5px; background: #f1f3f5; padding: 1px 4px; border-radius: 3px; }
+.cover { padding: 22vh 0 40px; }
+.cover .kind { font-size: 14px; color: #6c757d; margin-bottom: 8px; }
+.cover .kv { max-width: 560px; }
+.cover .note { margin-top: 28px; font-size: 13px; color: #6c757d; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0 0 16px; font-size: 13px; line-height: 1.5; }
+th, td { border: 1px solid #dee2e6; padding: 6px 9px; text-align: left; vertical-align: top; }
+th { background: #f8f9fa; font-weight: 700; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+.kv th { width: 130px; }
+td.mono { font-size: 12px; word-break: break-all; }
+.sev { display: inline-block; padding: 0 8px; border-radius: 3px; color: #fff; font-size: .86em; font-weight: 700; line-height: 1.7; white-space: nowrap; background: #868e96; }
+.sev.critical { background: #6741d9; } .sev.high { background: #e03131; } .sev.medium { background: #d9480f; } .sev.low { background: #1971c2; }
+.counts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 0 0 18px; break-inside: avoid; }
+.counts > div { border: 1px solid #dee2e6; border-top: 4px solid #868e96; border-radius: 4px; padding: 8px 12px; }
+.counts b { display: block; font-size: 24px; line-height: 1.2; } .counts span { font-size: 12.5px; color: #495057; }
+.counts .critical { border-top-color: #6741d9; } .counts .high { border-top-color: #e03131; } .counts .medium { border-top-color: #e8590c; } .counts .low { border-top-color: #1971c2; }
+.counts .none b { color: #adb5bd; }
+pre { margin: 0 0 14px; padding: 10px 12px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 4px; }
+.code { margin: 0 0 14px; padding: 6px 0; font-size: 12px; line-height: 1.55; border: 1px solid #dee2e6; border-radius: 4px; }
+.code .row { display: flex; gap: 12px; padding: 0 10px; border-left: 3px solid transparent; }
+.code .row > span { flex: 0 0 4ch; text-align: right; color: #868e96; }
+.code .row > code { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-all; }
+.code .gap { padding: 0 24px; color: #868e96; }
+.code .hit { border-left-color: #868e96; background: #f8f9fa; }
+.code .hit.critical { border-left-color: #6741d9; background: #f6f2ff; } .code .hit.high { border-left-color: #e03131; background: #fff5f5; }
+.code .hit.medium { border-left-color: #e8590c; background: #fff8ee; } .code .hit.low { border-left-color: #1971c2; background: #f0f7ff; }
+mark { color: inherit; background: #dee2e6; padding: 1px 0; }
+mark.critical { background: #d9ccff; } mark.high { background: #ffc9c9; } mark.medium { background: #ffe0b8; } mark.low { background: #c5e1ff; }
+@media (max-width: 600px) { main { padding: 20px 16px 40px; } .counts { grid-template-columns: repeat(3, 1fr); } .kv th { width: 96px; } .cover { padding-top: 40px; } h1 { font-size: 24px; } }
+@media print {
+  body { font-size: 10.5pt; } main { max-width: none; padding: 0; }
+  .cover { padding-top: 60mm; break-after: page; }
+  table { font-size: 9.5pt; } pre, .code { font-size: 8.5pt; }
+}

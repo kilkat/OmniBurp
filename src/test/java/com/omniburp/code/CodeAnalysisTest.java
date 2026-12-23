@@ -59,7 +59,7 @@ class CodeAnalysisTest {
     @Test
     void routesParametersAndLeadsOfAMinifiedBundle() throws Exception {
         ApiRepository repo = new ApiRepository();
-        CodeBase code = new CodeBase(repo);
+        CodeBase code = new CodeBase(repo, x -> { });
         repo.setTap(code::observe);
         ObservedExchange seen = ObservedExchange.of("GET", "https://shop.test/api/v2/users/42/orders", 200, "[]");
         seen.inScope = true;
@@ -101,7 +101,7 @@ class CodeAnalysisTest {
 
     @Test
     void pagesGiveFormsLinksAndInlineScripts() throws Exception {
-        CodeBase code = new CodeBase(new ApiRepository());
+        CodeBase code = new CodeBase(new ApiRepository(), x -> { });
         code.observe(js("https://shop.test/account/index.aspx?x=1", "text/html", "<html><script src='/js/app.js'></script><form action='Save.aspx' method='post'><input name=\"nick\"><input name='__VIEWSTATE'></form>"
                 + "<a href='/orders/7?tab=all&amp;debug=0'>o</a><a href='https://other.test/x'>x</a><script>\nvar token='abc';fetch('/api/me/settings');document.write(location.search);\n</script></html>"));
         wait(code);
@@ -153,7 +153,7 @@ class CodeAnalysisTest {
         Files.writeString(dir.resolve("node_modules/x/i.js"), "app.get('/dependency', x => 1);");
         Files.writeString(dir.resolve(".env"), "DB_PASSWORD=hunter2hunter2");
         Files.write(dir.resolve("blob.js"), new byte[]{0, 1, 2, 0});
-        CodeBase code = new CodeBase(new ApiRepository());
+        CodeBase code = new CodeBase(new ApiRepository(), x -> { });
         code.loadFolder(dir.toString());
         wait(code);
         assertEquals(List.of("src/app.js"), code.files(f -> true).stream().map(f -> f.name).toList());

@@ -4,6 +4,8 @@ import com.omniburp.collect.AuthDetector;
 import com.omniburp.jwt.Jwt;
 import com.omniburp.model.Header;
 import com.omniburp.net.RawRequest;
+import com.omniburp.net.WsExchange;
+import com.omniburp.util.Json;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -16,7 +18,7 @@ import java.util.regex.Pattern;
  * Replaces credentials with placeholders before captured traffic reaches a model provider, and puts them back when the model uses
  * a placeholder in a request to the same host. Personal data in bodies is not recognised; the dashboard says so.
  */
-final class Redactor {
+public final class Redactor {
     private static final String NAMES = "pass(?:word|wd|phrase|code)?|pwd|secret|client_?secret|(?:access|refresh|id|auth|session|csrf|xsrf|bearer|reset)_?token|token|api_?key|"
             + "private_?key|session_?id|sid|otp|pin|cvv|cvc|card_?number";
     private static final Pattern JSON_FIELD = Pattern.compile("(?i)(\\\\?\"(?:" + NAMES + ")\\\\?\"\\s*:\\s*\\\\?\")((?:[^\"\\\\]|\\\\[^\"])+)(?=\\\\?\")");
@@ -31,7 +33,7 @@ final class Redactor {
     private final Map<String, Integer> ids = new HashMap<>();
     private final List<Secret> secrets = new ArrayList<>();
 
-    Redactor(boolean on) {
+    public Redactor(boolean on) {
         this.on = on;
     }
 
@@ -45,7 +47,7 @@ final class Redactor {
     }
 
     /** Masks a raw HTTP message (request or response). */
-    synchronized String message(String host, String raw) {
+    public synchronized String message(String host, String raw) {
         if (!on || raw == null) return raw;
         RawRequest r = RawRequest.parse(raw);   // the start line is kept as is, so this also works for responses
         int eol = raw.indexOf('\n');
@@ -63,6 +65,11 @@ final class Redactor {
         if (name.equalsIgnoreCase("Set-Cookie")) {
             int semi = value.indexOf(';');
             return semi < 0 ? cookie(host, value) : cookie(host, value.substring(0, semi)) + value.substring(semi);
+        }
+        if (name.equalsIgnoreCase(WsExchange.PRELUDE_HEADER)) {
+            // the first messages of a WebSocket often sign in; encoded, nothing in them would be recognised
+            List<String> messages = WsExchange.decodePrelude(value);
+            return messages.isEmpty() ? mask(value, host) : Json.write(Json.valueToTree(messages.stream().map(m -> text(host, m)).toList()));
         }
         if (!AuthDetector.isAuthHeader(name)) return value;
         int sp = value.indexOf(' ');
@@ -89,7 +96,7 @@ final class Redactor {
     }
 
     /** Masks credentials inside any text: known values, JSON Web Tokens and fields with telling names. */
-    synchronized String text(String host, String s) {
+    public synchronized String text(String host, String s) {
         if (!on || s == null || s.isEmpty()) return s;
         String out = replace(JSON_FIELD, s, host);
         out = replace(FORM_FIELD, out, host);

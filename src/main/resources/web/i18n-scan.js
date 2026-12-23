@@ -234,6 +234,14 @@
       [/^(.+?): timed out after (\d+) s$/, function (m) { return each(m[1]) + ': ' + m[2] + '초가 지나 중단됨'; }],
       [/^(.+?): exited with code (-?\d+) for (.+) — Python dependencies installed\?$/, function (m) { return each(m[1]) + ': ' + m[3] + '에서 종료 코드 ' + m[2] + '. Python 의존성이 설치되어 있는지 확인하세요.'; }],
       [/^(.+) \((Spring Boot|Jolokia|Git|Config|GraphQL|OpenAPI|Flask \/ Werkzeug|Laravel|ASP\.NET|PHP|Apache httpd|Ruby on Rails|Go|H2|WordPress|Prometheus|macOS)\)$/, function (m) { return each(m[1]) + ' (' + m[2] + ')'; }],
+      // projects
+      [/^The folder could not be renamed\. Close files of the project that are open in other programs\. \((.+)\)$/, '폴더 이름을 바꾸지 못했습니다. 다른 프로그램에서 연 프로젝트 파일을 닫고 다시 시도하세요. ($1)'],
+      [/^Some files of the project could not be deleted: (.+)$/, '프로젝트의 일부 파일을 삭제하지 못했습니다: $1'],
+      [/^The folder could not be opened: (.+)$/, '폴더를 열지 못했습니다: $1'],
+      [/^(\S+) could not be deleted: (.+)$/, '$1을(를) 삭제하지 못했습니다: $2'],
+      [/^Results could not be saved: (\d+) result\(s\) are only in memory$/, '결과를 저장하지 못했습니다. $1개는 메모리에만 있어 종료하면 사라집니다.'],
+      [/^Results could not be saved: (.+)$/, '결과를 저장하지 못했습니다: $1'],
+      [/^Results are not saved: (.+) cannot be used \((.+)\)$/, '결과가 저장되지 않습니다. $1 폴더를 쓸 수 없습니다 ($2)'],
       // fuzzer
       [/^confirmed:(.+)$/, '확인됨: $1'],
       [/^owner:(.+)$/, '소유 세션: $1'],

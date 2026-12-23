@@ -6,6 +6,8 @@
   let pointsByEndpoint = {};       // endpointId -> [insertion points]
   let chosenPoints = new Set();
   let allCollapsed = false;
+  let history = null;
+  const opened = Date.now();       // results of earlier sessions start collapsed
   const jobState = {};             // jobId -> { all: bool, q: string, collapsed: bool }
 
   function payloadSpec() {
@@ -146,7 +148,7 @@
   }
 
   function jobCard(job) {
-    const st = jobState[job.id] || (jobState[job.id] = { all: false, q: '', collapsed: false });
+    const st = jobState[job.id];
     const pct = job.total ? Math.min(100, Math.round((job.sent / job.total) * 100)) : 0;
     const el = OB.el(`<div class="card job-card ${st.collapsed ? 'collapsed' : ''}" data-job="${job.id}">
       <div class="card-header d-flex align-items-center gap-2 flex-wrap">
@@ -154,8 +156,8 @@
         ${OB.methodBadge(job.method)} <span class="mono ellipsis" style="max-width:42%" title="${OB.esc(job.host + job.path)}">${OB.esc(job.host)}<span class="text-body-secondary">${OB.esc(job.path)}</span></span>
         <span class="badge text-bg-dark">${OB.esc(OB.t(job.mode))}</span> ${OB.jobBadge(job.status)}
         ${job.engine === 'native' ? `<span class="badge text-bg-dark">${OB.t('built-in engine')}</span>` : ''}
-        <span class="ms-auto small text-body-secondary">${OB.t('sent')} <b>${OB.fmt(job.sent)}</b>/${OB.fmt(job.total)} · ${OB.t('matched')} <b class="text-success">${OB.fmt(job.matched)}</b> · ${OB.dur(job.startedAt, job.finishedAt)}</span>
-        ${job.status === 'running' || job.status === 'queued' ? `<button class="btn btn-sm btn-outline-danger" data-a="cancel">${OB.t('Cancel')}</button>` : ''}
+        <span class="ms-auto d-flex align-items-center gap-2"><span class="small text-body-secondary">${OB.t('sent')} <b>${OB.fmt(job.sent)}</b>/${OB.fmt(job.total)} · ${OB.t('matched')} <b class="text-success">${OB.fmt(job.matched)}</b> · ${OB.dur(job.startedAt, job.finishedAt)}</span>
+        ${job.status === 'running' || job.status === 'queued' ? `<button class="btn btn-sm btn-outline-danger" data-a="cancel">${OB.t('Cancel')}</button>` : OB.deleteButton(job.id)}</span>
       </div>
       <div class="card-body p-2">
         ${job.status === 'running' ? `<div class="progress mb-2"><div class="progress-bar bg-warning" style="width:${pct}%"></div></div>` : ''}
@@ -176,11 +178,13 @@
       if (ev.target.closest('button, input, a, select, label')) return;
       st.collapsed = !st.collapsed;
       el.classList.toggle('collapsed', st.collapsed);
+      if (!st.collapsed) loadResults(el, job.id);
     });
     el.addEventListener('click', async (ev) => {
       const a = ev.target.closest('[data-a]');
       const tr = ev.target.closest('tr[data-idx]');
       if (tr) return showResult(job.id, tr.dataset.idx);
+      if (ev.target.closest('[data-delete]')) { if (await OB.deleteResult('/api/fuzz/jobs/' + job.id)) refreshJobs(); return; }
       if (!a) return;
       if (a.dataset.a === 'cancel') { try { await OB.post(`/api/fuzz/jobs/${job.id}/cancel`); refreshJobs(); } catch (e) { OB.fail(e); } }
       if (a.dataset.a === 'cmd') {
@@ -216,16 +220,20 @@
   }
 
   const sigs = {};
-  async function refreshJobs() {
+  // cards are added between requests, so two runs at a time would add them twice
+  const refreshJobs = OB.single(async () => {
     if (!root) return;
-    const jobs = await OB.api('/api/fuzz/jobs');
+    const jobs = await history.load();
+    if (!root) return;
     const box = OB.$(root, '#fz-jobs');
     if (!jobs.length) { box.innerHTML = OB.empty(OB.t('No fuzzing jobs yet. Configure the left side and press Run Exploit.')); return; }
-    if (box.querySelector('.empty')) box.innerHTML = '';
+    if (box.querySelector(':scope > .empty')) box.innerHTML = '';
     const present = new Set(jobs.map((j) => j.id));
     OB.$$(box, '[data-job]').forEach((c) => { if (!present.has(c.dataset.job)) c.remove(); });
     let prev = null;
     for (const j of jobs) {
+      const st = jobState[j.id] = jobState[j.id] || { all: false, q: '', collapsed: j !== jobs[0] && !!j.finishedAt && j.finishedAt < opened };
+      if (j.id === history.focus) st.collapsed = false;
       const sig = [j.status, j.sent, j.matched, j.results, (j.warnings || []).length, j.error].join('|');
       let card = box.querySelector(`[data-job="${j.id}"]`);
       if (!card || sigs[j.id] !== sig) {
@@ -237,11 +245,12 @@
         } else if (prev) prev.after(fresh); else box.prepend(fresh);
         card = fresh;
         sigs[j.id] = sig;
-        loadResults(card, j.id);
+        if (!st.collapsed) loadResults(card, j.id);
       }
       prev = card;
     }
-  }
+    history.done(box, refreshJobs);
+  });
 
   OB.register('fuzzer', {
     title: 'Fuzzer',
@@ -250,6 +259,7 @@
       pointsByEndpoint = {};
       chosenPoints = new Set();
       allCollapsed = false;
+      history = OB.history('/api/fuzz/jobs', state.result, 'data-job');
       Object.keys(sigs).forEach((k) => delete sigs[k]);
       el.innerHTML = `
         <div class="ob-page-head"><div><h1>${OB.t('Fuzzer')}</h1><div class="sub">${OB.t('Parameter / IDOR fuzzing with ffuf, routed through Burp. Jobs run in parallel.')}</div></div>
@@ -328,12 +338,13 @@ list(admin,root,"a,b")</textarea>
       });
       OB.$(el, '#fz-pprev').addEventListener('click', previewPayloads);
       OB.$(el, '#fz-run').addEventListener('click', run);
-      OB.$(el, '#fz-clear').addEventListener('click', async () => { await OB.post('/api/fuzz/jobs/clear'); OB.$(el, '#fz-jobs').innerHTML = ''; refreshJobs(); });
+      OB.$(el, '#fz-clear').addEventListener('click', async () => { if (await OB.deleteFinished('/api/fuzz/jobs/clear')) refreshJobs(); });
       OB.$(el, '#fz-collapse').addEventListener('click', () => {
         allCollapsed = !allCollapsed;
         OB.$$(root, '#fz-jobs .job-card').forEach((c) => {
           (jobState[c.dataset.job] = jobState[c.dataset.job] || { all: false, q: '', collapsed: false }).collapsed = allCollapsed;
           c.classList.toggle('collapsed', allCollapsed);
+          if (!allCollapsed) loadResults(c, c.dataset.job);
         });
         OB.$(root, '#fz-collapse').textContent = allCollapsed ? OB.t('Expand all') : OB.t('Collapse all');
       });

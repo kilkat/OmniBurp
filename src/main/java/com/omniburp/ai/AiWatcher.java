@@ -56,6 +56,11 @@ public final class AiWatcher {
         failures = 0;
         codeVersion = repoVersion = -1;
         quietSince = System.currentTimeMillis();
+        // what earlier sessions already asked about is not paid for again
+        advised.clear();
+        for (ObjectNode r : ai.store.summaries(0)) {
+            if (r.path("mode").asText().equals("advise") && !List.of("failed", "cancelled").contains(r.path("status").asText())) r.path("endpointIds").forEach(n -> advised.add(n.asText()));
+        }
         timer = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "omniburp-ai-watch");
             t.setDaemon(true);

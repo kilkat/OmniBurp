@@ -8,6 +8,9 @@ import com.omniburp.lab.ProtocolCrawler;
 import com.omniburp.lab.ProtocolLab;
 import com.omniburp.model.Endpoint;
 import com.omniburp.net.JdkHttpSender;
+import com.omniburp.net.WsExchange;
+import com.omniburp.report.ReportData;
+import com.omniburp.scan.ScanJob;
 import com.omniburp.settings.SettingsStore;
 import com.omniburp.util.Json;
 import org.junit.jupiter.api.AfterAll;
@@ -145,9 +148,32 @@ class AiToolsTest {
         assertTrue(fuzzed.contains(ref) && !fuzzed.contains("opaque-token-456"), fuzzed);
         String ws = id("/live", "getUser");
         assertTrue(refused(() -> call(r, "send_request", Json.write(Json.obj().put("endpoint_id", ws).put("body", ref)))).contains("not sent to"), "credentials stay with their host");
+        // a WebSocket repeats the messages before it, and the first one often signs in
+        String first = "{\"type\":\"auth\",\"token\":\"s0cket-token-321\"}", up = "GET /live HTTP/1.1\r\nUpgrade: websocket\r\n" + WsExchange.PRELUDE_HEADER + ": ";
+        String shown = r.redactor.message("http://ws.test", up + WsExchange.encodePrelude(List.of(first, "{\"type\":\"hello\"}")) + "\r\n\r\n{\"id\":1}");
+        assertTrue(shown.contains("auth") && shown.contains("hello") && shown.contains("<secret-"), shown);
+        for (String s : List.of("s0cket-token-321", WsExchange.encodePrelude(List.of(first)).substring(0, 20))) assertFalse(shown.contains(s), shown);
+        String back = r.redactor.reveal("http://ws.test", shown.replaceAll("(?s).*" + WsExchange.PRELUDE_HEADER + ": ([^\r]*).*", "$1"));
+        assertEquals(List.of(first, "{\"type\":\"hello\"}"), WsExchange.decodePrelude(back), "and can be sent as shown");
         AiRun open = run();
         open.redactor = new Redactor(false);
         assertTrue(call(open, "get_endpoint", "{\"endpoint_id\":\"" + e + "\"}").toString().contains("hunter2!"));
+    }
+
+    @Test
+    void anAssessmentReportShowsWhatAWebSocketSentFirst() throws Exception {
+        ObjectNode b = Json.obj();
+        b.putArray("endpointIds").add(id("/live", "getUser"));
+        b.putArray("checks").add("sqli");
+        ScanJob j = core.scans.submit(b);
+        for (int i = 0; i < 600 && !j.finished(); i++) Thread.sleep(50);
+        List<JsonNode> l = new java.util.ArrayList<>();
+        for (JsonNode f : ReportData.of(core).path("findings")) if (f.path("job").asText().equals(j.id)) l.add(f);
+        assertFalse(l.isEmpty(), "the lab's WebSocket is injectable");
+        for (JsonNode f : l) {
+            assertEquals("{\"type\":\"hello\"}", f.path("before").asText(), f.toString());
+            assertTrue(f.path("request").asText().contains("getUser") && !f.path("request").asText().contains("X-OmniBurp-"), f.path("request").asText());
+        }
     }
 
     @Test

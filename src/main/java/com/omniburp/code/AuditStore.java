@@ -3,15 +3,13 @@ package com.omniburp.code;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.omniburp.project.Folder;
 import com.omniburp.scan.Finding;
 import com.omniburp.util.Json;
 import com.omniburp.util.Text;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -23,7 +21,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
- * What the AI concluded about each code unit, and the vulnerabilities it found. Kept in one file per site under OmniBurp's folder,
+ * What the AI concluded about each code unit, and the vulnerabilities it found. Kept in one file per site in the project's folder,
  * so the results outlive Burp and unchanged code is not audited twice.
  */
 public final class AuditStore {
@@ -99,32 +97,59 @@ public final class AuditStore {
         public List<Issue> issues = new ArrayList<>();
     }
 
-    private final Path dir;
+    private static final String SUB = "audits";
+
+    private volatile Folder folder = Folder.none();
     private final Consumer<String> log;
     private final Map<String, Site> sites = new TreeMap<>();
     private final AtomicLong version = new AtomicLong();
 
-    /** {@code dir} null keeps everything in memory. */
-    public AuditStore(Path dir, Consumer<String> log) {
-        this.dir = dir;
+    public AuditStore(Consumer<String> log) {
         this.log = log;
-        if (dir == null || !Files.isDirectory(dir)) return;
-        try (var l = Files.list(dir)) {
-            for (Path p : l.filter(x -> x.toString().endsWith(".json")).toList()) {
-                try {
-                    Site s = Json.MAPPER.readValue(Files.readString(p, StandardCharsets.UTF_8), Site.class);
-                    if (s.site != null) sites.put(s.site, s);
-                } catch (IOException e) {
-                    log.accept("Saved audit " + p.getFileName() + " could not be read: " + e.getMessage());
-                }
-            }
+    }
+
+    /** Shows the audits of another project. */
+    public synchronized void open(Folder f) {
+        folder = f;
+        sites.clear();
+        read(f, log).forEach(s -> sites.put(s.site, s));
+        version.incrementAndGet();
+    }
+
+    private static List<Site> read(Folder f, Consumer<String> log) {
+        List<Site> l = new ArrayList<>();
+        List<String> names = List.of();
+        try {
+            names = f.list(SUB, ".json");
         } catch (IOException e) {
             log.accept("Saved audits could not be read: " + e.getMessage());
         }
+        for (String n : names) {
+            try {
+                Site s = Json.convert(f.read(SUB + "/" + n), Site.class);
+                if (s != null && s.site != null) l.add(s);
+            } catch (IOException | RuntimeException e) {
+                log.accept("Saved audit " + n + " could not be read: " + e.getMessage());
+            }
+        }
+        return l;
     }
 
-    public Path dir() {
-        return dir;
+    /** What is saved in a project, per site: units read and vulnerabilities by severity. */
+    public static List<ObjectNode> index(Folder f, Consumer<String> log) {
+        return read(f, log).stream().map(AuditStore::describe).toList();
+    }
+
+    public synchronized List<ObjectNode> index() {
+        return sites.values().stream().map(AuditStore::describe).toList();
+    }
+
+    private static ObjectNode describe(Site s) {
+        ObjectNode o = Json.obj().put("site", s.site).put("units", s.units.size()).put("issues", s.issues.size());
+        ObjectNode sev = o.putObject("severities");
+        for (Issue i : s.issues) if (i.status.equals("open") || i.status.equals("verified")) sev.put(i.severity, sev.path(i.severity).asInt() + 1);
+        o.put("ts", Math.max(s.units.values().stream().mapToLong(r -> r.ts).max().orElse(0), s.issues.stream().mapToLong(i -> i.updated).max().orElse(0)));
+        return o;
     }
 
     public long version() {
@@ -146,20 +171,16 @@ public final class AuditStore {
 
     private void save(Site s) {
         version.incrementAndGet();
-        if (dir == null) return;
         try {
-            Files.createDirectories(dir);
-            Path p = path(s.site), tmp = p.resolveSibling(p.getFileName() + ".tmp");
-            Files.writeString(tmp, Json.write(s), StandardCharsets.UTF_8);
-            Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING);
+            folder.write(name(s.site), s);
         } catch (IOException e) {
             log.accept("The audit of " + s.site + " could not be saved: " + e.getMessage());
         }
     }
 
-    private Path path(String site) {
+    private static String name(String site) {
         String n = site.replaceFirst("^\\w+://", "").replaceAll("[^A-Za-z0-9.-]+", "_");
-        return dir.resolve((n.length() > 60 ? n.substring(n.length() - 60) : n) + "-" + Text.sha1(site).substring(0, 8) + ".json");
+        return SUB + "/" + (n.length() > 60 ? n.substring(n.length() - 60) : n) + "-" + Text.sha1(site).substring(0, 8) + ".json";
     }
 
     // ------------------------------------------------------------------ units
@@ -204,6 +225,13 @@ public final class AuditStore {
         return i;
     }
 
+    /** How many units were read, per site. */
+    public synchronized Map<String, Integer> audited() {
+        Map<String, Integer> m = new TreeMap<>();
+        sites.forEach((k, s) -> m.put(k, s.units.size()));
+        return m;
+    }
+
     // ------------------------------------------------------------------ issues
 
     public synchronized List<Issue> issues() {
@@ -242,9 +270,8 @@ public final class AuditStore {
         for (String k : new ArrayList<>(sites.keySet())) {
             if (!Text.blank(site) && !k.equals(site)) continue;
             sites.remove(k);
-            if (dir == null) continue;
             try {
-                Files.deleteIfExists(path(k));
+                folder.delete(name(k));
             } catch (IOException e) {
                 log.accept("The audit of " + k + " could not be deleted: " + e.getMessage());
             }
@@ -255,7 +282,6 @@ public final class AuditStore {
     /** Units and their outcomes plus all issues, for the dashboard. */
     public synchronized ObjectNode view(CodeBase code) {
         ObjectNode o = Json.obj().put("version", version());
-        if (dir != null) o.put("dir", dir.toString());
         int total = 0, done = 0;
         Map<String, Integer> skipped = new TreeMap<>(), verdicts = new TreeMap<>();
         var us = o.putArray("units");

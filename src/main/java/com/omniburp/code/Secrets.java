@@ -10,7 +10,9 @@ public final class Secrets {
     record Kind(String title, String severity, Pattern pattern) {}
 
     static final List<Kind> KINDS = List.of(
-            kind("Private key", "high", "-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"),
+            // with the key itself, also inside a string literal; code that only mentions the header stays readable
+            kind("Private key", "high", "-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"
+                    + "(?:[A-Za-z0-9+/=\\s\\\\\"'`,:-]{0,10000}?-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|[A-Za-z0-9+/=\\s\\\\]{40,10000})?"),
             kind("AWS access key", "high", "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b"),
             kind("GitHub token", "high", "\\b(?:gh[pousr]_[A-Za-z0-9]{36,80}|github_pat_[A-Za-z0-9_]{50,100})\\b"),
             kind("Slack token", "high", "\\bxox[abeprs]-[0-9A-Za-z-]{10,120}"),

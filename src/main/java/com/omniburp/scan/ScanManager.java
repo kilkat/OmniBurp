@@ -4,29 +4,30 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.model.Endpoint;
+import com.omniburp.project.ResultStore;
 import com.omniburp.util.Json;
 import com.omniburp.util.Text;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /** Registry of scan checks and runner of scan jobs (checks run one after another inside a job). */
 public class ScanManager {
-    private static final int MAX_JOBS = 30;
-
     private final ScanServices services;
     private final Map<String, ScanCheck> checks = new LinkedHashMap<>();
-    private final Map<String, ScanJob> jobs = Collections.synchronizedMap(new LinkedHashMap<>());
+    /** The scans of the open project. */
+    public final ResultStore<ScanJob> store;
     private final ExecutorService pool;
 
-    public ScanManager(ScanServices services) {
+    public ScanManager(ScanServices services, Consumer<String> log) {
         this.services = services;
+        this.store = new ResultStore<>("scans", ScanJob.KIND, log);
         AtomicInteger n = new AtomicInteger();
         pool = Executors.newFixedThreadPool(2, r -> {
             Thread t = new Thread(r, "omniburp-scan-" + n.incrementAndGet());
@@ -114,20 +115,7 @@ public class ScanManager {
         job.label = selected.size() == 1 ? selected.get(0).name() + " · " + eps.size() + " endpoint(s)"
                 : selected.size() + " checks · " + eps.size() + " endpoint(s)";
         JsonNode options = body.path("options");
-        synchronized (jobs) {
-            jobs.put(job.id, job);
-            while (jobs.size() > MAX_JOBS) {
-                String drop = null;
-                for (var e : jobs.entrySet()) {
-                    if (e.getValue().finished()) {
-                        drop = e.getKey();
-                        break;
-                    }
-                }
-                if (drop == null) break;
-                jobs.remove(drop);
-            }
-        }
+        store.add(job);
         pool.submit(() -> run(job, selected, eps, options));
         return job;
     }
@@ -157,6 +145,7 @@ public class ScanManager {
                 }
                 List<Endpoint> targets = eps.stream().filter(e -> safeApplies(c, e)).toList();
                 r.targets = targets.size();
+                r.endpointIds = targets.stream().map(e -> e.id).toList();
                 if (targets.isEmpty()) {
                     r.status = "skipped";
                     r.note = "No applicable endpoint among the selected targets";
@@ -182,6 +171,7 @@ public class ScanManager {
         } finally {
             job.finishedAt = System.currentTimeMillis();
             job.processes.clear();
+            store.finish(job);
         }
     }
 
@@ -203,38 +193,39 @@ public class ScanManager {
     }
 
     public ScanJob get(String id) {
-        return jobs.get(id);
+        return store.get(id);
     }
 
-    public ArrayNode summaries() {
-        ArrayNode a = Json.arr();
-        List<ScanJob> l;
-        synchronized (jobs) {
-            l = new ArrayList<>(jobs.values());
-        }
-        Collections.reverse(l);
-        for (ScanJob j : l) a.add(j.summary());
-        return a;
+    /** All scans, newest first. */
+    public List<ScanJob> list() {
+        return store.list();
+    }
+
+    /** Newest first; {@code limit} 0 returns all. */
+    public ArrayNode summaries(int limit) {
+        return Json.arr().addAll(store.summaries(limit));
+    }
+
+    /** Requests a scan has sent; 0 when it is not a scan. */
+    public int requests(String id) {
+        ObjectNode s = store.summary(id);
+        return s == null ? 0 : s.path("requests").asInt();
     }
 
     public boolean cancel(String id) {
-        ScanJob j = jobs.get(id);
-        if (j == null) return false;
-        j.cancel();
-        if (j.status.equals("queued")) j.status = "cancelled";
-        return true;
-    }
-
-    public void clearFinished() {
-        synchronized (jobs) {
-            jobs.values().removeIf(ScanJob::finished);
+        for (ScanJob j : store.live()) {
+            if (!j.id.equals(id)) continue;
+            j.cancel();
+            if (j.status.equals("queued")) j.status = "cancelled";
+            return true;
         }
+        return false;
     }
 
     public void shutdown() {
-        synchronized (jobs) {
-            jobs.values().forEach(ScanJob::cancel);
-        }
+        store.live().forEach(ScanJob::cancel);
         pool.shutdownNow();
+        ResultStore.await(pool);
+        store.close();
     }
 }

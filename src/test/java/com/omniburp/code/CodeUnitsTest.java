@@ -90,7 +90,7 @@ class CodeUnitsTest {
     @Test
     void originalsReplaceTheirBundle() {
         ApiRepository repo = new ApiRepository();
-        CodeBase code = new CodeBase(repo);
+        CodeBase code = new CodeBase(repo, x -> { });
         try {
             code.observe(js("http://a.test/app.min.js", "function a(b){document.getElementById('x').innerHTML=b}a(location.hash);\n//# sourceMappingURL=app.min.js.map"));
             code.observe(js("http://a.test/app.min.js.map", Json.write(Json.obj().put("version", 3).set("sources", Json.arr().add("webpack:///src/view.js").add("webpack:///node_modules/react/index.js")))
@@ -131,14 +131,20 @@ class CodeUnitsTest {
         return i;
     }
 
+    private static AuditStore store(Path project) {
+        AuditStore s = new AuditStore(x -> { });
+        s.open(new com.omniburp.project.Folder(project));
+        return s;
+    }
+
     @Test
     void resultsSurviveARestart(@TempDir Path dir) throws Exception {
-        AuditStore s = new AuditStore(dir.resolve("audits"), x -> { });
+        AuditStore s = store(dir);
         AuditStore.Issue i = s.record("http://a.test", result("u1", "vulnerable"), List.of(issue("DOM XSS", "high"), issue("Open redirect", "low"))).get(0);
         s.record("http://a.test", result("u2", "clean"), List.of());
         s.record("https://b.test:8443", result("u1", "vulnerable"), List.of(issue("SQL injection", "critical")));
         s.update(i.id, x -> x.status = "verified");
-        AuditStore again = new AuditStore(dir.resolve("audits"), x -> { });
+        AuditStore again = store(dir);
         assertEquals("clean", again.result("http://a.test", "u2").verdict);
         assertNull(again.result("https://b.test:8443", "u2"));
         assertEquals(List.of("SQL injection", "DOM XSS", "Open redirect"), again.issues().stream().map(x -> x.title).toList());
@@ -147,16 +153,16 @@ class CodeUnitsTest {
         again.record("http://a.test", result("u1", "clean"), List.of());
         assertEquals(List.of("SQL injection", "DOM XSS"), again.issues().stream().map(x -> x.title).toList());
         again.clear("http://a.test");
-        assertNull(new AuditStore(dir.resolve("audits"), x -> { }).result("http://a.test", "u2"));
-        assertNotNull(new AuditStore(dir.resolve("audits"), x -> { }).result("https://b.test:8443", "u1"));
+        assertNull(store(dir).result("http://a.test", "u2"));
+        assertNotNull(store(dir).result("https://b.test:8443", "u1"));
         // a damaged file does not stop OmniBurp from loading
         Files.writeString(dir.resolve("audits").resolve("broken.json"), "{");
-        assertEquals(1, new AuditStore(dir.resolve("audits"), x -> { }).issues().size());
+        assertEquals(1, store(dir).issues().size());
     }
 
     @Test
     void sarifReportsBecomeLeads() throws Exception {
-        CodeBase code = new CodeBase(new ApiRepository());
+        CodeBase code = new CodeBase(new ApiRepository(), x -> { });
         AppSettings settings = new AppSettings(SettingsStore.memory());
         try {
             code.observe(js("http://a.test/js/view.js", "var h = location.hash;\nfunction show() {\n  document.body.innerHTML = h;\n}\nshow();\n"));

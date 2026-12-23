@@ -1,5 +1,7 @@
 package com.omniburp.settings;
 
+import com.omniburp.project.HostProject;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -11,8 +13,13 @@ public interface SettingsStore {
 
     void save(String value);
 
-    /** Folder for larger data such as audit results; null keeps such data in memory. */
+    /** Folder that holds the projects; null keeps everything in memory. */
     default Path dataDir() {
+        return null;
+    }
+
+    /** The Burp project file in use; null outside Burp. */
+    default HostProject host() {
         return null;
     }
 
@@ -30,11 +37,12 @@ public interface SettingsStore {
         };
     }
 
-    static SettingsStore file(Path p) {
+    /** {@code data}: folder for the projects, or null to save nothing but the settings. */
+    static SettingsStore file(Path p, Path data) {
         return new SettingsStore() {
             @Override
             public Path dataDir() {
-                return p.toAbsolutePath().getParent();
+                return data;
             }
 
             public String load() {

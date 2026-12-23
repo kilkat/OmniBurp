@@ -110,8 +110,8 @@ class E2eLocalServerTest {
         assertTrue(idx.body().contains("OmniBurp"));
         assertTrue(idx.headers().firstValue("Content-Security-Policy").orElse("").contains("script-src 'self'"));
         for (String p : List.of("/app.js", "/boot.js", "/app.css", "/vendor/bootstrap.min.css", "/vendor/cytoscape.min.js",
-                "/vendor/chart.umd.min.js", "/views/overview.js", "/views/endpoints.js", "/views/fuzzer.js", "/views/scanner.js", "/views/ai.js", "/views/code.js",
-                "/views/jwt.js", "/views/decoder.js", "/views/flow.js", "/views/settings.js", "/views/export.js")) {
+                "/vendor/chart.umd.min.js", "/views/overview.js", "/views/projects.js", "/views/endpoints.js", "/views/fuzzer.js", "/views/scanner.js", "/views/ai.js", "/views/code.js",
+                "/views/jwt.js", "/views/decoder.js", "/views/flow.js", "/views/settings.js", "/views/export.js", "/views/report.js")) {
             assertEquals(200, call("GET", p, null, Map.of()).statusCode(), p);
         }
         assertEquals(400, call("GET", "/views/..%2f..%2fapp.js", null, Map.of()).statusCode(), "path traversal rejected");

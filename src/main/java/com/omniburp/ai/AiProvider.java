@@ -57,8 +57,13 @@ public interface AiProvider {
     /** Newest installed binary, or the configured one. */
     Optional<Path> locate(String configured);
 
-    /** Whether the CLI is signed in: true / false, or null when it cannot tell. */
-    Boolean signedIn(Path bin);
+    /**
+     * {@code signedIn} is null when the CLI cannot tell. {@code billing} says what a run draws on: "plan" for a subscription's
+     * allowance, "api" for an account billed by usage, null when unknown. {@code plan} is the subscription's name, if given.
+     */
+    record Account(Boolean signedIn, String billing, String plan) {}
+
+    Account account(Path bin);
 
     String signInCommand();
 
@@ -94,8 +99,10 @@ public interface AiProvider {
         // the last line: warnings may come first
         String[] out = Procs.run(List.of(bin.get().toString(), "--version"), null, this::environment, 20).output().trim().split("\\R");
         o.put("version", out[out.length - 1].trim());
-        Boolean in = signedIn(bin.get());
-        if (in != null) o.put("signedIn", in);
+        Account a = account(bin.get());
+        if (a.signedIn() != null) o.put("signedIn", a.signedIn());
+        if (a.billing() != null) o.put("billing", a.billing());
+        if (a.plan() != null) o.put("plan", a.plan());
         return o;
     }
 

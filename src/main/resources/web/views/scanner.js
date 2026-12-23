@@ -6,6 +6,8 @@
   const SEV_COLOR = { critical: '#7048e8', high: '#e03131', medium: '#f08c00', low: '#1c7ed6', info: '#868e96' };
   let root = null, picker = null, poll = null, catalog = [], applies = {}, sessions = [];
   let selected = new Set(), options = {}, openOpts = {}, allCollapsed = false;
+  let history = null;
+  const opened = Date.now();   // results of earlier sessions start collapsed
   const jobUi = {};   // per job: { sig, severity, check, q, log }
 
   // ------------------------------------------------------------------ check list
@@ -203,8 +205,8 @@
       <div class="card-header d-flex align-items-center gap-2 flex-wrap">
         <span class="job-caret">▾</span>
         <span class="fw-semibold">${OB.esc(OB.tx(job.label))}</span> ${OB.jobBadge(job.status)} ${sevPills(job.severities)}
-        <span class="ms-auto small text-body-secondary">${job.requests} ${OB.t('req')} · ${OB.dur(job.startedAt, job.finishedAt)} · ${OB.ago(job.createdAt)}</span>
-        ${active ? `<button class="btn btn-sm btn-outline-danger" data-a="cancel">${OB.t('Cancel')}</button>` : ''}
+        <span class="ms-auto d-flex align-items-center gap-2"><span class="small text-body-secondary">${job.requests} ${OB.t('req')} · ${OB.dur(job.startedAt, job.finishedAt)} · ${OB.ago(job.createdAt)}</span>
+        ${active ? `<button class="btn btn-sm btn-outline-danger" data-a="cancel">${OB.t('Cancel')}</button>` : OB.deleteButton(job.id)}</span>
       </div>
       <div class="card-body p-2">
         ${job.error ? `<div class="alert alert-danger py-2 small mb-2">${OB.esc(OB.tx(job.error))}</div>` : ''}
@@ -232,6 +234,7 @@
     el.addEventListener('click', async (ev) => {
       const tr = ev.target.closest('tr[data-f]');
       if (tr) return showFinding(job.id, tr.dataset.f);
+      if (ev.target.closest('[data-delete]')) { if (await OB.deleteResult('/api/scan/jobs/' + job.id)) refreshJobs(); return; }
       const a = ev.target.closest('[data-a]');
       if (!a) return;
       if (a.dataset.a === 'cancel') {
@@ -265,18 +268,20 @@
     OB.showFinding(f, `/api/scan/jobs/${jobId}/findings/${fid}/report`);
   }
 
-  async function refreshJobs() {
+  // cards are added between requests, so two runs at a time would add them twice
+  const refreshJobs = OB.single(async () => {
     if (!root) return;
     const box = OB.$(root, '#sc-jobs');
-    const list = await OB.api('/api/scan/jobs');
+    const list = await history.load();
     if (!root) return;
     if (!list.length) { box.innerHTML = OB.empty(OB.t('Select targets, tick checks and press Run. Findings from every check are merged here.')); return; }
-    if (box.querySelector('.empty')) box.innerHTML = '';
+    if (box.querySelector(':scope > .empty')) box.innerHTML = '';
     const present = new Set(list.map((j) => j.id));
     OB.$$(box, '[data-job]').forEach((c) => { if (!present.has(c.dataset.job)) c.remove(); });
     let prev = null;
     for (const s of list) {
-      const ui = (jobUi[s.id] = jobUi[s.id] || {});
+      const ui = (jobUi[s.id] = jobUi[s.id] || { collapsed: s !== list[0] && !!s.finishedAt && s.finishedAt < opened });
+      if (s.id === history.focus) ui.collapsed = false;
       const sig = [s.status, s.findings, s.requests, (s.warnings || []).length, (s.checks || []).map((c) => c.status + c.done + c.findings).join()].join('|');
       let el = box.querySelector(`[data-job="${s.id}"]`);
       const typing = el && el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
@@ -297,7 +302,8 @@
       }
       prev = el;
     }
-  }
+    history.done(box, refreshJobs);
+  });
 
   // ------------------------------------------------------------------ view
 
@@ -306,6 +312,7 @@
     async mount(el, state) {
       root = el;
       allCollapsed = false;
+      history = OB.history('/api/scan/jobs', state.result, 'data-job');
       el.innerHTML = `
         <div class="ob-page-head"><div><h1>${OB.t('Scanner')}</h1><div class="sub">${OB.t('Tick the checks to run — built-in probes and external tools share one findings list. New checks appear here automatically.')}</div></div></div>
         <div class="row g-3">
@@ -354,7 +361,7 @@
       });
       OB.$$(el, '[data-preset]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.preset)));
       OB.$(el, '#sc-run').addEventListener('click', run);
-      OB.$(el, '#sc-clear').addEventListener('click', async () => { try { await OB.post('/api/scan/jobs/clear'); refreshJobs(); } catch (e) { OB.fail(e); } });
+      OB.$(el, '#sc-clear').addEventListener('click', async () => { if (await OB.deleteFinished('/api/scan/jobs/clear')) refreshJobs(); });
       OB.$(el, '#sc-collapse').addEventListener('click', () => {
         allCollapsed = !allCollapsed;
         OB.$$(root, '#sc-jobs .job-card').forEach((c) => {

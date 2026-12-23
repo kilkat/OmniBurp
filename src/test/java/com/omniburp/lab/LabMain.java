@@ -16,21 +16,25 @@ public final class LabMain {
     private LabMain() {}
 
     public static void main(String[] args) throws Exception {
-        SettingsStore store = SettingsStore.memory();
+        // -Domniburp.data=<dir>: keeps the projects, to try what a restart leaves
+        String data = System.getProperty("omniburp.data");
+        SettingsStore store = data == null ? SettingsStore.memory() : SettingsStore.file(Path.of(data, "settings.json").toAbsolutePath(), Path.of(data).toAbsolutePath());
         store.save("{\"proxyEnabled\":false,\"autoDetectProxy\":false}");
         OmniBurpCore core = new OmniBurpCore("dev", store, new JdkHttpSender(), List::of, s -> System.out.println("[omniburp] " + s));
         VulnLab java = new VulnLab();
         ExternalLab py = ExternalLab.python(core.toolchain.python()).orElse(null);
         ExternalLab node = ExternalLab.node().orElse(null);
-        LabCrawler crawler = new LabCrawler(core.repo);
-        crawler.crawlJava(java.base());
-        if (py != null) crawler.crawlPython(py.base());
-        if (node != null) crawler.crawlNode(node.base());
         ProtocolLab protocols = new ProtocolLab();
-        new ProtocolCrawler(core.repo, protocols).crawl();
         BountyLab bounty = new BountyLab();
         core.oobService = bounty.oob;
-        bounty.browse(core.repo);
+        if (core.repo.endpoints().isEmpty()) {
+            LabCrawler crawler = new LabCrawler(core.repo);
+            crawler.crawlJava(java.base());
+            if (py != null) crawler.crawlPython(py.base());
+            if (node != null) crawler.crawlNode(node.base());
+            new ProtocolCrawler(core.repo, protocols).crawl();
+            bounty.browse(core.repo);
+        }
         // -Domniburp.fakeAi=<dir>: a scripted stand-in for the AI programs, to try the screens without an account
         String fake = System.getProperty("omniburp.fakeAi");
         if (fake != null) {

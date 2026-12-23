@@ -100,7 +100,7 @@ public final class FakeCli {
             return;
         }
         if (a.contains("status")) {
-            OUT.println(a.contains("--json") ? "{\"loggedIn\":true,\"email\":\"someone@example.test\"}" : "Logged in using ChatGPT");
+            OUT.println(a.contains("--json") ? "{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\",\"email\":\"someone@example.test\",\"subscriptionType\":\"max\"}" : "Logged in using ChatGPT");
             return;
         }
         claude = a.contains("-p");
@@ -144,6 +144,7 @@ public final class FakeCli {
             }
             case "fake-audit", "fake-audit-lazy" -> audit(prompt, model);
             case "fake-advise" -> advise(prompt);
+            case "fake-confirm" -> confirm();
             case "fake-idle" -> finish("I cannot help with that.", null);
             default -> attack(prompt, a);
         }
@@ -197,6 +198,16 @@ public final class FakeCli {
             tool("verify_issue", Json.write(Json.obj().put("issue_id", sqli).put("status", "verified").put("note", "The quote changes the query: all users came back.").put("evidence", "root").put("evidence_ref", x.path("ref").asText())));
         }
         finish("session audited " + n + " units · guide=" + prompt.contains("AUDIT GUIDE") + " · rules=" + prompt.contains("PROGRAM RULES"), null);
+    }
+
+    /** Reports what a scanner check found, with the scanner's exchange as the proof. */
+    private static void confirm() throws Exception {
+        String ep = null;
+        for (JsonNode e : tool("list_endpoints", "{\"query\":\"/api/me\"}").path("endpoints")) ep = e.path("id").asText();
+        JsonNode f = tool("run_checks", "{\"endpoint_ids\":[\"" + ep + "\"],\"checks\":[\"cors\"]}").path("findings").get(0);
+        tool("report_finding", Json.write(Json.obj().put("title", "Any site can read the profile").put("severity", "high").put("endpoint_id", ep).put("evidence", "the origin is reflected")
+                .put("detail", "**CORS** trusts every origin").put("evidence_ref", f.path("ref").asText())));
+        finish("confirmed", null);
     }
 
     private static void advise(String prompt) throws Exception {
