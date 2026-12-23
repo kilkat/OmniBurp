@@ -56,6 +56,12 @@ public interface AiProvider {
 
     String signInCommand();
 
+    /** The sign-in command as it can be pasted into a terminal: with the full path when the CLI is not on PATH. */
+    default String signIn(Path bin) {
+        String[] c = signInCommand().split(" ", 2);
+        return ToolLocator.find(null, c[0]).isPresent() ? signInCommand() : (ToolLocator.WINDOWS ? "& " : "") + '"' + bin + "\" " + c[1];
+    }
+
     List<String> command(Path bin, Launch l) throws IOException;
 
     /** Adjusts the inherited environment. */
@@ -64,9 +70,9 @@ public interface AiProvider {
     void parse(JsonNode event, Sink sink);
 
     default ObjectNode describe(String configured) {
-        ObjectNode o = Json.obj().put("id", id()).put("name", name()).put("signIn", signInCommand());
-        o.set("models", Json.valueToTree(models()));
         Optional<Path> bin = locate(configured);
+        ObjectNode o = Json.obj().put("id", id()).put("name", name()).put("signIn", bin.map(this::signIn).orElse(signInCommand()));
+        o.set("models", Json.valueToTree(models()));
         o.put("installed", bin.isPresent());
         if (bin.isEmpty()) return o;
         o.put("path", bin.get().toString());

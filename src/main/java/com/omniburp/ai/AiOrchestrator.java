@@ -199,7 +199,7 @@ public final class AiOrchestrator {
                 synchronized (stderr) {
                     err = stderr.toString().trim();
                 }
-                r.error = explain(p, failure[0] != null ? failure[0] : "exit code " + proc.exitValue() + (err.isEmpty() ? "" : ": " + err));
+                r.error = explain(p, bin, failure[0] != null ? failure[0] : "exit code " + proc.exitValue() + (err.isEmpty() ? "" : ": " + err));
             } else {
                 r.status = "done";
                 if (r.toolCalls.get() == 0) r.event("info", "The model finished without using any tool, so nothing was tested.");
@@ -220,10 +220,10 @@ public final class AiOrchestrator {
         if (sb.length() > 4000) sb.delete(0, sb.length() - 4000);
     }
 
-    private static String explain(AiProvider p, String msg) {
+    private static String explain(AiProvider p, Path bin, String msg) {
         String l = msg.toLowerCase(java.util.Locale.ROOT);
         if (l.contains("not logged in") || l.contains("please run /login") || l.contains("authentication") || l.contains("401")) {
-            return p.name() + " is not signed in. Run \"" + p.signInCommand() + "\" in a terminal once, then start again. (" + Text.truncate(msg, 300) + ")";
+            return p.name() + " is not signed in. Run this in a terminal once, then start again: " + p.signIn(bin) + " (" + Text.truncate(msg, 300) + ")";
         }
         return Text.truncate(msg, 3000);
     }

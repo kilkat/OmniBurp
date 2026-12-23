@@ -128,7 +128,7 @@ class AiOrchestratorE2eTest {
     void problemsAreExplained() throws Exception {
         JsonNode out = finish(api("POST", "/api/ai/runs", Json.write(request("claude", "fake-signed-out")), 200));
         assertEquals("failed", out.path("status").asText());
-        assertTrue(out.path("error").asText().contains("claude auth login"), out.path("error").asText());
+        assertTrue(out.path("error").asText().contains("auth login"), out.path("error").asText());
         JsonNode idle = finish(api("POST", "/api/ai/runs", Json.write(request("codex", "fake-idle")), 200));
         assertEquals("done", idle.path("status").asText());
         assertTrue(idle.path("events").toString().contains("without using any tool"));
