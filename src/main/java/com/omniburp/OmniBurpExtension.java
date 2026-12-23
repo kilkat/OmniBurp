@@ -2,6 +2,7 @@ package com.omniburp;
 
 import burp.api.montoya.BurpExtension;
 import burp.api.montoya.MontoyaApi;
+import com.omniburp.burp.CollaboratorOob;
 import com.omniburp.burp.MontoyaHttpSender;
 import com.omniburp.burp.OmniBurpTab;
 import com.omniburp.burp.TrafficCollector;
@@ -25,6 +26,11 @@ public class OmniBurpExtension implements BurpExtension {
             public void save(String value) {
                 api.persistence().preferences().setString(PREF_KEY, value);
             }
+
+            @Override
+            public java.nio.file.Path dataDir() {
+                return com.omniburp.tools.ToolLocator.home().resolve(".omniburp");
+            }
         };
         OmniBurpCore core = new OmniBurpCore("burp", store, new MontoyaHttpSender(api), () -> burpOptions(api),
                 api.logging()::logToOutput);
@@ -34,6 +40,7 @@ public class OmniBurpExtension implements BurpExtension {
         api.proxy().registerWebSocketCreationHandler(collector);
         api.scope().registerScopeChangeHandler(change -> collector.scopeChanged());
         core.scopeCheck = collector::inScope;
+        core.oobService = new CollaboratorOob(api);
         core.historyImport = () -> collector.requestImport(true);
         collector.requestImport(false);   // traffic already in the project
 

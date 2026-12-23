@@ -27,9 +27,22 @@ public class AiRun {
     public String provider;
     public String providerName;
     public String model;
+    /** What the user asked for, when the account could not use it and the run continued with something else. */
+    public String requestedModel;
+    public String requestedProgram;
     public String effort = "";
     public String program = "";
     public String goal = "";
+    /** test: find and prove vulnerabilities; audit: the same, starting from the code; advise: recommend tests, send nothing. */
+    public String mode = "test";
+    /** Audits only: whether the model may prove what it read with requests. */
+    public boolean verify = true;
+    /** Audits only: units to go through in this run. */
+    public int unitsTotal;
+    /** Started by the watcher instead of the operator. */
+    public boolean auto;
+    /** Whether the operator's local source folder may be read. */
+    public boolean allowSource;
     public String lang = "en";
     public String status = "queued";   // queued, running, done, failed, cancelled
     /** Why the run ended early: "time" or "requests". */
@@ -49,6 +62,11 @@ public class AiRun {
     public String summary = "";
     public String command;
     public ObjectNode usage;
+    /** The operator's audit instructions and the program's rules, for the prompt. */
+    @JsonIgnore
+    transient String guide = "";
+    @JsonIgnore
+    transient String rules = "";
 
     @JsonIgnore
     final transient String token = Text.randomToken(24);
@@ -70,6 +88,11 @@ public class AiRun {
     private final transient List<Event> events = new ArrayList<>();
     @JsonIgnore
     private final transient List<Finding> findings = new ArrayList<>();
+    @JsonIgnore
+    private final transient List<Suggestion> suggestions = new ArrayList<>();
+    /** Callback hosts handed out, with the model's note. */
+    @JsonIgnore
+    final transient Map<String, String> callbacks = Collections.synchronizedMap(new LinkedHashMap<>());
     @JsonIgnore
     private transient JsonNode plan = Json.arr();
     @JsonIgnore
@@ -94,6 +117,65 @@ public class AiRun {
 
     public boolean finished() {
         return status.equals("done") || status.equals("failed") || status.equals("cancelled");
+    }
+
+    /** Units still to be handed out; also the lock for the unit fields. */
+    @JsonIgnore
+    final transient java.util.ArrayDeque<com.omniburp.code.CodeUnits.Unit> units = new java.util.ArrayDeque<>();
+    /** Units the model has but has not submitted. */
+    @JsonIgnore
+    final transient Map<String, com.omniburp.code.CodeUnits.Unit> unitsOut = Collections.synchronizedMap(new LinkedHashMap<>());
+    @JsonIgnore
+    final transient AtomicInteger unitsDone = new AtomicInteger();
+    @JsonIgnore
+    transient int unitsGone;
+    /** A session is one start of the CLI; a long audit uses several, so that each begins with an empty context. */
+    @JsonIgnore
+    transient int sessionUnits;
+    @JsonIgnore
+    transient int sessionLimit = 14;
+    /** Saved issues this run found. */
+    @JsonIgnore
+    final transient Set<String> issueIds = Collections.synchronizedSet(new LinkedHashSet<>());
+
+    /** Whether this kind of run may send requests to the targets. */
+    boolean sends() {
+        return mode.equals("audit") ? verify : !mode.equals("advise");
+    }
+
+    /** Sums up the sessions of a run. */
+    synchronized void addUsage(ObjectNode u) {
+        if (u == null) return;
+        if (usage == null) {
+            usage = u;
+            return;
+        }
+        ObjectNode sum = usage.deepCopy();
+        u.fields().forEachRemaining(f -> {
+            if (!f.getValue().isNumber()) sum.set(f.getKey(), f.getValue());
+            else if (f.getValue().isIntegralNumber()) sum.put(f.getKey(), sum.path(f.getKey()).asLong() + f.getValue().asLong());
+            else sum.put(f.getKey(), sum.path(f.getKey()).asDouble() + f.getValue().asDouble());
+        });
+        usage = sum;
+    }
+
+    /** Adds a recommendation, or replaces an earlier version of it. */
+    synchronized void suggest(Suggestion s) {
+        for (int i = 0; i < suggestions.size(); i++) {
+            Suggestion x = suggestions.get(i);
+            if (x.endpointId.equals(s.endpointId) && x.title.equalsIgnoreCase(s.title)) {
+                s.id = x.id;
+                suggestions.set(i, s);
+                return;
+            }
+        }
+        if (suggestions.size() >= 300) throw new IllegalStateException("At most 300 recommendations per run");
+        s.id = id + "-s" + (suggestions.size() + 1);
+        suggestions.add(s);
+    }
+
+    public synchronized List<Suggestion> suggestionsCopy() {
+        return new ArrayList<>(suggestions);
     }
 
     synchronized Event event(String type, String text) {
@@ -147,6 +229,10 @@ public class AiRun {
         ObjectNode o = (ObjectNode) Json.valueToTree(this);
         o.put("seq", seq);
         o.put("toolCalls", toolCalls.get());
+        if (mode.equals("audit")) {
+            o.put("unitsDone", unitsDone.get());
+            o.set("issueIds", Json.valueToTree(List.copyOf(issueIds)));
+        }
         o.set("plan", plan);
         ArrayNode ev = o.putArray("events");
         List<Event> l = new ArrayList<>(events);
@@ -160,6 +246,7 @@ public class AiRun {
             n.remove(List.of("request", "response"));
             fs.add(n);
         }
+        o.set("suggestions", Json.valueToTree(suggestions));
         return o;
     }
 }

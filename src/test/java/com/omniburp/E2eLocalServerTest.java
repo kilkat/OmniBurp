@@ -110,7 +110,7 @@ class E2eLocalServerTest {
         assertTrue(idx.body().contains("OmniBurp"));
         assertTrue(idx.headers().firstValue("Content-Security-Policy").orElse("").contains("script-src 'self'"));
         for (String p : List.of("/app.js", "/boot.js", "/app.css", "/vendor/bootstrap.min.css", "/vendor/cytoscape.min.js",
-                "/vendor/chart.umd.min.js", "/views/overview.js", "/views/endpoints.js", "/views/fuzzer.js", "/views/scanner.js", "/views/ai.js",
+                "/vendor/chart.umd.min.js", "/views/overview.js", "/views/endpoints.js", "/views/fuzzer.js", "/views/scanner.js", "/views/ai.js", "/views/code.js",
                 "/views/jwt.js", "/views/decoder.js", "/views/flow.js", "/views/settings.js", "/views/export.js")) {
             assertEquals(200, call("GET", p, null, Map.of()).statusCode(), p);
         }
@@ -204,8 +204,9 @@ class E2eLocalServerTest {
             ids.add(c.path("id").asText());
             assertFalse(c.path("category").asText().isBlank());
             assertTrue(c.has("options") && c.has("available"));
+            assertEquals(c.path("id").asText().equals("race"), c.path("optIn").asBoolean(), "only checks that repeat real actions are left out of the presets");
         }
-        assertEquals(List.of("idor", "jwt", "sqli", "sqlmap", "ssti", "sstimap", "proto-pollution", "deserialization", "ysoserial", "framework", "nuclei"), ids);
+        assertEquals(List.of("idor", "jwt", "access-bypass", "cors", "sqli", "sqlmap", "ssti", "sstimap", "proto-pollution", "oob", "deserialization", "ysoserial", "race", "hidden-params", "framework", "nuclei"), ids);
         String items = endpointId("/api/items");
         JsonNode app = api("POST", "/api/scan/applicability", "{\"endpointIds\":[\"" + items + "\"]}");
         assertEquals(1, app.path("sqli").asInt(), app.toString());

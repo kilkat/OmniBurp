@@ -22,6 +22,12 @@
     OB.$(root, '#st-claude').value = s.claudePath || '';
     OB.$(root, '#st-codex').value = s.codexPath || '';
     OB.$(root, '#st-python').value = s.pythonPath || '';
+    OB.$(root, '#st-codeql').value = s.codeqlPath || '';
+    OB.$(root, '#st-semgrep').value = s.semgrepPath || '';
+    OB.$(root, '#st-semgrep-rules').value = s.semgrepConfig || '';
+    OB.$(root, '#st-guide').value = s.aiGuidePath || '';
+    OB.$(root, '#st-headers').value = s.programHeaders || '';
+    OB.$(root, '#st-rules').value = s.programRules || '';
     OB.$(root, '#st-capture').value = s.captureMode;
     OB.$(root, '#st-threads').value = s.threads;
     OB.$(root, '#st-rate').value = s.rate;
@@ -39,6 +45,8 @@
       ${row('nuclei', 'nuclei', t.nuclei, 'go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest')}
       ${row('sstimap', 'SSTImap', t.sstimap, t.sstimap.hint || 'git clone into ~/.omniburp/tools/SSTImap')}
       ${row('sqlmap', 'sqlmap', t.sqlmap, t.sqlmap.hint || 'git clone into ~/.omniburp/tools/sqlmap')}
+      ${row('codeql', 'CodeQL', t.codeql, OB.t('download from GitHub, about 420 MB'))}
+      ${row('semgrep', 'Semgrep', t.semgrep, 'pip install semgrep')}
       ${row('ysoserial', 'ysoserial', t.ysoserial, t.ysoserial.hint || 'download release jar into ~/.omniburp/tools/ysoserial')}
       </tbody></table>
       <div class="small text-body-secondary">${OB.t('Runtimes:')} go ${badge(!!t.runtimes.go, t.runtimes.go ? OB.t('found') : OB.t('missing'))} · git ${badge(!!t.runtimes.git, t.runtimes.git ? OB.t('found') : OB.t('missing'))} · python ${badge(!!t.runtimes.python, t.runtimes.python ? OB.t('found') : OB.t('missing'))}
@@ -64,6 +72,8 @@
       sstimapPath: OB.$(root, '#st-sstimap').value.trim(), sqlmapPath: OB.$(root, '#st-sqlmap').value.trim(),
       ysoserialPath: OB.$(root, '#st-ysoserial').value.trim(), javaPath: OB.$(root, '#st-java').value.trim(), pythonPath: OB.$(root, '#st-python').value.trim(),
       claudePath: OB.$(root, '#st-claude').value.trim(), codexPath: OB.$(root, '#st-codex').value.trim(),
+      codeqlPath: OB.$(root, '#st-codeql').value.trim(), semgrepPath: OB.$(root, '#st-semgrep').value.trim(), semgrepConfig: OB.$(root, '#st-semgrep-rules').value.trim(),
+      aiGuidePath: OB.$(root, '#st-guide').value.trim(), programHeaders: OB.$(root, '#st-headers').value, programRules: OB.$(root, '#st-rules').value,
       captureMode: OB.$(root, '#st-capture').value,
       threads: n('#st-threads'), rate: n('#st-rate'), timeoutSec: n('#st-timeout'),
     };
@@ -109,6 +119,12 @@
                 <option value="api">${OB.t('API-like calls only, regardless of scope')}</option></select>
               <div class="small text-body-secondary mt-2">${OB.t('Pages, uploads, SOAP, GraphQL, streams, WebSocket messages, preflights and static files are all collected in the first two modes. While no scope is set, the first mode collects API-like calls only.')}</div>
             </div></div>
+            <div class="card mb-3"><div class="card-header">${OB.t('Bug bounty program')}</div><div class="card-body">
+              <label class="form-label" for="st-headers">${OB.t('Headers added to every request (one per line)')}</label>
+              <textarea class="form-control form-control-sm mono" rows="2" id="st-headers" placeholder="X-Bug-Bounty: my-handle"></textarea>
+              <label class="form-label mt-2" for="st-rules">${OB.t('Program rules the AI must follow')}</label>
+              <textarea class="form-control form-control-sm" rows="4" id="st-rules" placeholder="${OB.t('Example: no tests against /payments, no automated account creation, at most 5 requests per second.')}"></textarea>
+              <div class="small text-body-secondary mt-1">${OB.t('The rate limit below applies to all tools together.')}</div></div></div>
             <div class="card mb-3"><div class="card-header">${OB.t('Engine defaults')}</div><div class="card-body"><div class="row g-2">
               <div class="col-4"><div class="form-label">${OB.t('Threads')}</div><input type="number" class="form-control" id="st-threads" min="1" max="500"></div>
               <div class="col-4"><div class="form-label">${OB.t('Rate limit (req/s, 0 = off)')}</div><input type="number" class="form-control" id="st-rate" min="0"></div>
@@ -128,6 +144,10 @@
               <div class="col-12"><div class="form-label">${OB.t('ysoserial-all.jar (file or folder)')}</div><input class="form-control mono" id="st-ysoserial" placeholder="~/.omniburp/tools/ysoserial/ysoserial-all.jar"></div>
               <div class="col-12"><div class="form-label">${OB.t('Java launcher (for ysoserial; empty = this JVM / PATH)')}</div><input class="form-control mono" id="st-java" placeholder="java"></div>
               <div class="col-12"><div class="form-label">${OB.t('Python interpreter')}</div><input class="form-control mono" id="st-python" placeholder="python3 / python on PATH (the Windows Store stub is skipped)"></div>
+              <div class="col-12"><div class="form-label">CodeQL (codeql)</div><input class="form-control mono" id="st-codeql" placeholder="~/.omniburp/tools/codeql, PATH"></div>
+              <div class="col-sm-7"><div class="form-label">Semgrep / Opengrep</div><input class="form-control mono" id="st-semgrep" placeholder="PATH"></div>
+              <div class="col-sm-5"><div class="form-label">${OB.t('Semgrep rules')}</div><input class="form-control mono" id="st-semgrep-rules" placeholder="p/default"></div>
+              <div class="col-12"><div class="form-label">${OB.t('Audit guide for the AI (SKILL.md, text file or folder)')}</div><input class="form-control mono" id="st-guide" placeholder="~/.claude/skills/my-audit/SKILL.md"></div>
               <div class="col-12"><div class="form-label">Claude Code (claude)</div><input class="form-control mono" id="st-claude" placeholder="PATH, ~/.local/bin, editor extensions, Claude desktop"></div>
               <div class="col-12"><div class="form-label">GPT Codex (codex)</div><input class="form-control mono" id="st-codex" placeholder="PATH, ~/.codex, editor extensions"></div>
             </div></div></div>

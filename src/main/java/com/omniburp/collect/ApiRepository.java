@@ -115,9 +115,23 @@ public class ApiRepository {
     /** Whether Burp's target scope has any include rule; null when unknown (DevServer / tests). */
     private volatile Boolean scopeDefined;
     private volatile int ownPort = -1;
+    /** Sees every collected exchange before its body is shortened. */
+    private volatile java.util.function.Consumer<ObservedExchange> tap = ex -> { };
 
     public void setCaptureMode(Supplier<String> mode) {
         this.captureMode = mode;
+    }
+
+    public void setTap(java.util.function.Consumer<ObservedExchange> tap) {
+        this.tap = tap;
+    }
+
+    /** Records an exchange OmniBurp made itself because the target's code mentions the route. Returns the endpoint id. */
+    public synchronized String recordDiscovered(ObservedExchange ex) {
+        String id = store(ex, null);
+        Endpoint e = id == null ? null : endpoints.get(id);
+        if (e != null && e.hits <= 1) e.traits.add("from-code");
+        return e == null ? null : id;
     }
 
     public void setScopeDefined(Boolean defined) {
@@ -256,6 +270,7 @@ public class ApiRepository {
             outOfScopeCount++;
             return null;
         }
+        tap.accept(ex);
         boolean socket = "websocket".equalsIgnoreCase(ex.requestHeader("Upgrade"));
         String operation = socket ? messageType : Operations.detect(ex);
         String kindName = kindOf(ex, operation);

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.collect.ApiRepository;
 import com.omniburp.model.Endpoint;
+import com.omniburp.model.ParamLocation;
 import com.omniburp.net.HttpSender;
 import com.omniburp.net.RawRequest;
 import com.omniburp.net.RawResponse;
@@ -119,6 +120,7 @@ public class FuzzEngine {
             job.path = ep.path;
             job.label = ep.method + " " + ep.host + ep.path;
             job.mode = pts.size() <= 1 ? "sniper" : mode;
+            job.pathSyntax = req.pathSyntax;
             Map<InsertionPoint, List<SmartPayloads.Probe>> probes = perPoint ? probes(req, spec, smart, pts) : Map.of();
             job.payloadCount = perPoint ? probes.values().stream().mapToInt(List::size).sum() : payloads.size();
             job.sessionTag = ep.latest() == null ? null : ep.latest().sessionTag;
@@ -376,11 +378,15 @@ public class FuzzEngine {
         return r;
     }
 
+    static boolean isPathSyntax(String v) {
+        return v.matches("(?:[\\w.~;=,:@!$&+/-]|%[0-9A-Fa-f]{2})+") && !v.matches("(?:.*/)?\\.\\.(?:/.*)?");
+    }
+
     private void fire(FuzzJob job, RawRequest base, HttpSender.Target target, Shot s, MatchRules rules, boolean explicit, boolean encode,
                       RawResponse baseline, Path outDir, int index) throws Exception {
         String raw = InsertionPoints.render(base, s.points, p -> {
             String v = s.values.get(s.points.indexOf(p));
-            return encode ? Probes.encode(base, p, v) : v;
+            return !encode || job.pathSyntax && p.location == ParamLocation.PATH && isPathSyntax(v) ? v : Probes.encode(base, p, v);
         }, "fuzz");
         RawResponse resp = send(target, raw);
         FuzzJob.Result r = new FuzzJob.Result();
@@ -424,7 +430,10 @@ public class FuzzEngine {
                          String mode, String runLabel, MatchRules rules, Set<String> payloadSet, int threads, int rate,
                          AppSettings.Data s, int runIdx) throws Exception {
         Path reqFile = job.workDir.resolve("request-" + runIdx + ".txt");
-        Files.writeString(reqFile, template, StandardCharsets.UTF_8);
+        StringBuilder own = new StringBuilder();
+        for (var h : settings.programHeaders()) own.append("\r\n").append(h.name).append(": ").append(h.value);
+        int eol = template.indexOf("\r\n");
+        Files.writeString(reqFile, template.substring(0, eol) + own + template.substring(eol), StandardCharsets.UTF_8);
         Path outDir = job.workDir.resolve("responses-" + runIdx);
         Files.createDirectories(outDir);
         List<String> cmd = new ArrayList<>();

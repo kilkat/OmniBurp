@@ -14,11 +14,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /** Claude Code ({@code claude -p}). */
 public final class ClaudeProvider implements AiProvider {
     private static final List<String> EFFORTS = List.of("low", "medium", "high", "xhigh", "max");
-    private static final String CVP = "CVP";
+    private static final Pattern NO_ACCESS = Pattern.compile("(?i)issue with the selected model|may not have access to (it|this model)|"
+            + "model\\b.{0,80}(not available|isn't available|does not exist|not found)|not_found_error.{0,60}model");
+    private static final Pattern SAFEGUARD = Pattern.compile("(?i)cyber verification|safeguard|usage policy");
 
     @Override
     public String id() {
@@ -30,15 +33,34 @@ public final class ClaudeProvider implements AiProvider {
         return "Claude Code";
     }
 
-    /** The Cyber Verification Program has no model ids of its own: an approved organisation gets fewer refusals on these models. */
+    /**
+     * Every model but Mythos works with any account. The Cyber Verification Program has no ids of its own for them: a verified
+     * organisation just gets fewer refusals. Mythos comes with the program.
+     */
     @Override
     public List<Model> models() {
         return List.of(
-                new Model("claude-opus-5-6", "Opus 5.6", CVP, true, EFFORTS, List.of()),
-                new Model("claude-sonnet-5-6", "Sonnet 5.6", CVP, true, EFFORTS, List.of()),
-                new Model("claude-mythos-5-2", "Mythos 5.2", CVP + " (verified organisations only)", true, EFFORTS, List.of()),
+                new Model("claude-opus-5-6", "Opus 5.6", null, false, EFFORTS, List.of()),
+                new Model("claude-sonnet-5-6", "Sonnet 5.6", null, false, EFFORTS, List.of()),
                 new Model("claude-fable-5-2", "Fable 5.2", null, false, EFFORTS, List.of()),
-                new Model("claude-haiku-5-5", "Haiku 5.5", null, false, List.of(), List.of()));
+                new Model("claude-haiku-5-5", "Haiku 5.5", null, false, List.of(), List.of()),
+                new Model("claude-mythos-5-2", "Mythos 5.2", "CVP", true, EFFORTS, List.of()));
+    }
+
+    @Override
+    public boolean accessDenied(String message) {
+        return NO_ACCESS.matcher(message).find();
+    }
+
+    @Override
+    public List<Choice> fallbacks(Choice c) {
+        return java.util.stream.Stream.of("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5").filter(m -> !m.equals(c.model())).map(m -> new Choice(m, "")).toList();
+    }
+
+    @Override
+    public String safeguardHint(String message) {
+        return SAFEGUARD.matcher(message).find() ? "Anthropic's cyber safeguards stopped the model. Narrow the goal, choose another model, or apply to the Cyber Verification Program: "
+                + "https://support.claude.com/en/articles/14604842" : null;
     }
 
     @Override
@@ -99,7 +121,14 @@ public final class ClaudeProvider implements AiProvider {
     public void parse(JsonNode e, Sink sink) {
         switch (e.path("type").asText()) {
             case "system" -> {
-                if (!e.path("subtype").asText().equals("init")) return;
+                String sub = e.path("subtype").asText();
+                if (sub.equals("model_refusal_fallback")) {
+                    String to = e.path("fallback_model").asText("another model");
+                    sink.info("Safeguards declined a step on " + e.path("original_model").asText("this model") + "; Claude Code continued with " + to + ".");
+                } else if (sub.equals("model_refusal_no_fallback")) {
+                    sink.info("Safeguards declined a step. " + safeguardHint("safeguard"));
+                }
+                if (!sub.equals("init")) return;
                 for (JsonNode s : e.path("mcp_servers")) {
                     if (s.path("name").asText().equals("omniburp") && s.path("status").asText().matches("failed|needs-auth|disabled")) {
                         sink.error("Claude Code could not connect to OmniBurp's tools (" + s.path("status").asText() + ")");

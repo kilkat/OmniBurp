@@ -1,0 +1,300 @@
+package com.omniburp;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.omniburp.lab.BountyLab;
+import com.omniburp.lab.FakeCli;
+import com.omniburp.model.Endpoint;
+import com.omniburp.net.JdkHttpSender;
+import com.omniburp.settings.SettingsStore;
+import com.omniburp.util.Json;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.TreeSet;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Everything a bug bounty hunter gets out of captured traffic, through the dashboard API against a live target. */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+class BountyE2eTest {
+    @TempDir
+    static Path dir;
+    private BountyLab lab;
+    private OmniBurpCore core;
+    private SettingsStore store;
+    private String base;
+
+    private void open() throws Exception {
+        core = new OmniBurpCore("dev", store, new JdkHttpSender(), List::of, s -> { });
+        core.oobService = lab.oob;
+        String url = core.start(0);
+        base = url.substring(0, url.indexOf("/?"));
+        lab.browse(core.repo);
+        settle();
+    }
+
+    @BeforeAll
+    void setUp() throws Exception {
+        lab = new BountyLab();
+        store = SettingsStore.file(dir.resolve("data").resolve("settings.json"));
+        String cli = FakeCli.install(dir).toString();
+        Path guide = Files.createDirectories(dir.resolve("audit-skill"));
+        Files.writeString(guide.resolve("SKILL.md"), "Always check postMessage handlers.");
+        store.save(Json.write(Json.obj().put("proxyEnabled", false).put("autoDetectProxy", false).put("claudePath", cli).put("codexPath", cli).put("aiGuidePath", guide.toString())
+                .put("programHeaders", "X-Bug-Bounty: tester-1").put("programRules", "Do not touch /payments.")));
+        open();
+    }
+
+    @AfterAll
+    void tearDown() {
+        core.stop();
+        lab.close();
+    }
+
+    private void settle() throws Exception {
+        for (int i = 0; i < 200 && core.code.busy(); i++) Thread.sleep(20);
+    }
+
+    private String text(String method, String path, String body, int expect) throws Exception {
+        HttpResponse<String> r = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(base + path)).header("X-OmniBurp-Token", core.server.token())
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(expect, r.statusCode(), r.body());
+        return r.body();
+    }
+
+    private JsonNode api(String method, String path, String body) throws Exception {
+        return Json.tree(text(method, path, body, 200));
+    }
+
+    private JsonNode until(String path) throws Exception {
+        for (int i = 0; i < 600; i++) {
+            JsonNode r = api("GET", path, null);
+            if (!r.path("status").asText().matches("queued|running")) return r;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("still running: " + path);
+    }
+
+    private String id(String path) {
+        return core.repo.endpoints().stream().filter(e -> e.path.equals(path)).findFirst().orElseThrow().id;
+    }
+
+    private JsonNode scan(String check, String options, String... paths) throws Exception {
+        ObjectNode b = Json.obj();
+        for (String p : paths) b.withArray("endpointIds").add(id(p));
+        b.putArray("checks").add(check);
+        b.putObject("options").set(check, Json.tree(options));
+        JsonNode r = until("/api/scan/jobs/" + api("POST", "/api/scan/jobs", Json.write(b)).path("id").asText());
+        assertEquals("done", r.path("checks").get(0).path("status").asText(), r.toPrettyString());
+        return r.path("items");
+    }
+
+    private static ObjectNode run(String mode, String model) {
+        return Json.obj().put("mode", mode).put("provider", "claude").put("model", model).put("authorized", true).put("lang", "ko").put("maxRequests", 200).put("maxMinutes", 2);
+    }
+
+    // ------------------------------------------------------------------ scanner checks
+
+    @Test
+    @Order(1)
+    void newChecksFindTheFlawAndSpareTheSafeTwin() throws Exception {
+        JsonNode cors = scan("cors", "{}", "/api/me", "/api/public", "/api/orders");
+        assertEquals(1, cors.size(), cors.toString());
+        assertEquals("high", cors.get(0).path("severity").asText());
+        assertEquals(id("/api/me"), cors.get(0).path("endpointId").asText());
+        JsonNode bypass = scan("access-bypass", "{}", "/admin/stats", "/admin/keys");
+        assertEquals(1, bypass.size(), bypass.toString());
+        assertTrue(bypass.get(0).path("title").asText().contains("trailing slash"));
+        JsonNode params = scan("hidden-params", "{}", "/api/orders", "/api/public");
+        assertEquals(List.of("Hidden parameter “debug”"), params.findValuesAsText("title"));
+        lab.reset();
+        JsonNode race = scan("race", "{}", "/api/coupon", "/api/vote");
+        assertEquals(1, race.size(), race.toString());
+        assertEquals(id("/api/coupon"), race.get(0).path("endpointId").asText());
+        JsonNode oob = scan("oob", "{\"wait\":3,\"headers\":false}", "/api/preview", "/api/orders");
+        assertTrue(oob.size() >= 1 && oob.findValuesAsText("endpointId").stream().allMatch(id("/api/preview")::equals), oob.toString());
+        assertTrue(oob.toString().contains("Server-side request forgery"));
+    }
+
+    @Test
+    @Order(2)
+    void programHeadersAndRateApplyToEveryTool() throws Exception {
+        assertTrue(lab.requests.size() > 50);
+        for (String r : lab.requests) assertTrue(r.toLowerCase().contains("x-bug-bounty: tester-1"), r);
+        assertTrue(text("POST", "/api/settings", "{\"programHeaders\":\"Host: evil.test\"}", 400).contains("Name: value"));
+        api("POST", "/api/settings", "{\"rate\":20}");
+        try {
+            int before = lab.requests.size();
+            long t = System.nanoTime();
+            scan("cors", "{}", "/api/public", "/api/orders");
+            double seconds = (System.nanoTime() - t) / 1e9;
+            int sent = lab.requests.size() - before;
+            assertTrue(sent >= 8 && seconds >= (sent - 1) / 20.0, sent + " requests in " + seconds + " s");
+        } finally {
+            api("POST", "/api/settings", "{\"rate\":0}");
+        }
+    }
+
+    // ------------------------------------------------------------------ code
+
+    @Test
+    @Order(3)
+    void codeLeadsToRoutesTrafficNeverShowed() throws Exception {
+        JsonNode c = api("GET", "/api/code", null);
+        List<String> files = c.path("files").findValuesAsText("name");
+        assertTrue(files.stream().anyMatch(f -> f.endsWith("src/admin.js")) && files.stream().noneMatch(f -> f.contains("node_modules")), files.toString());
+        JsonNode hidden = null;
+        for (JsonNode r : c.path("routes")) if (r.path("path").asText().startsWith("/api/internal/users")) hidden = r;
+        assertFalse(hidden.path("seen").asBoolean());
+        assertEquals(1, c.path("missing").asInt());
+        JsonNode got = api("POST", "/api/code/fetch", "{}");
+        assertEquals(1, got.path("received").asInt(), got + " " + core.code.missing(f -> true) + " " + lab.requests.get(lab.requests.size() - 1));
+        settle();
+        assertTrue(api("GET", "/api/code", null).path("routes").toString().contains("/api/internal/export"), "the lazy script was read too");
+        JsonNode p = api("POST", "/api/code/probe", Json.write(Json.obj().put("origin", lab.base()).put("path", "/api/internal/export?format=csv").put("method", "POST")));
+        assertEquals("exists", p.path("verdict").asText());
+        Endpoint e = core.repo.get(p.path("endpointId").asText());
+        assertTrue(e.flags.contains("from-code"));
+        assertEquals("missing", api("POST", "/api/code/probe", Json.write(Json.obj().put("origin", lab.base()).put("path", "/api/nothing"))).path("verdict").asText());
+        assertTrue(api("GET", "/api/code/search?q=forceAdmin", null).size() >= 1);
+        for (JsonNode f : c.path("files")) if (f.path("name").asText().endsWith("src/admin.js")) assertTrue(api("GET", "/api/code/files/" + f.path("id").asText(), null).path("text").asText().contains("findUsers"));
+    }
+
+    @Test
+    @Order(4)
+    void everyUnitIsAuditedAndTheResultsAreKept() throws Exception {
+        JsonNode before = api("GET", "/api/code/audit", null);
+        int total = before.path("total").asInt();
+        assertTrue(total >= 4 && before.path("audited").asInt() == 0, before.toString());
+        assertTrue(before.path("skipped").has("minified"), "the bundle is covered by its originals");
+        assertTrue(before.path("units").findValuesAsText("file").stream().noneMatch(f -> f.contains("vendor")));
+
+        // stops after one unit: what it did is saved, the rest stays open
+        JsonNode lazy = until("/api/ai/runs/" + api("POST", "/api/ai/runs", Json.write(run("audit", "fake-audit-lazy").put("verify", false))).path("id").asText());
+        assertEquals("done", lazy.path("status").asText(), lazy.toString());
+        int done = api("GET", "/api/code/audit", null).path("audited").asInt();
+        assertTrue(done >= 1 && done == lazy.path("unitsDone").asInt(), "a session that made progress is followed by another");
+
+        core.audits.clear("");
+        lab.requests.clear();
+        JsonNode r = until("/api/ai/runs/" + api("POST", "/api/ai/runs", Json.write(run("audit", "fake-audit"))).path("id").asText());
+        assertEquals("done", r.path("status").asText(), r.toPrettyString());
+        assertEquals(total, r.path("unitsTotal").asInt());
+        assertEquals(total, r.path("unitsDone").asInt());
+        assertTrue(r.path("summary").asText().contains("guide=true · rules=true"), r.path("summary").asText());
+        JsonNode a = api("GET", "/api/code/audit", null);
+        assertEquals(total, a.path("audited").asInt());
+        assertEquals(3, a.path("issues").size());
+        JsonNode xss = null, sqli = null;
+        for (JsonNode i : a.path("issues")) {
+            if (i.path("title").asText().startsWith("DOM XSS")) xss = i;
+            if (i.path("title").asText().startsWith("Unprotected")) sqli = i;
+        }
+        assertEquals("open", xss.path("status").asText(), "reading code proves nothing");
+        assertEquals(6, xss.path("line").asInt(), "the line comes from the quoted code, not from the model's count");
+        assertEquals("verified", sqli.path("status").asText());
+        assertEquals(1, r.path("findings").size(), "a proven issue is a finding of the run");
+        JsonNode full = api("GET", "/api/code/issues/" + sqli.path("id").asText(), null);
+        assertTrue(full.path("request").asText().contains("/api/internal/users") && full.path("response").asText().contains("root"));
+        assertFalse(full.toString().contains("alice-3f9d2c71"), "saved evidence holds no credentials");
+        assertTrue(text("POST", "/api/ai/runs", Json.write(run("audit", "fake-audit")), 400).contains("already"), "unchanged code is not audited twice");
+
+        String md = text("GET", "/api/code/issues/" + sqli.path("id").asText() + "/report?lang=ko", null, 200);
+        assertTrue(md.contains("## 재현 절차") && md.contains("curl -i") && md.contains("<secret-1>") && !md.contains("alice-3f9d2c71"), md);
+        assertTrue(text("GET", "/api/ai/runs/" + r.path("id").asText() + "/report", null, 200).contains("## Unprotected user search"));
+        assertTrue(text("GET", "/api/code/report", null, 200).contains("DOM XSS"));
+
+        api("POST", "/api/code/issues/" + xss.path("id").asText(), "{\"status\":\"false-positive\"}");
+        core.stop();
+        open();   // Burp was restarted
+        JsonNode again = api("GET", "/api/code/audit", null);
+        assertEquals(total - 1, again.path("audited").asInt(), "everything but the lazy script, which this session has not loaded");
+        assertEquals(3, again.path("issues").size());
+        assertEquals("false-positive", api("GET", "/api/code/issues/" + xss.path("id").asText(), null).path("status").asText());
+    }
+
+    // ------------------------------------------------------------------ advice
+
+    @Test
+    @Order(5)
+    void adviceNamesPayloadsThatRunWithOneClick() throws Exception {
+        lab.requests.clear();
+        JsonNode r = until("/api/ai/runs/" + api("POST", "/api/ai/runs", Json.write(run("advise", "fake-advise"))).path("id").asText());
+        assertEquals("done", r.path("status").asText(), r.toPrettyString());
+        assertEquals(List.of(), lab.requests, "advice sends nothing to the target");
+        JsonNode l = api("GET", "/api/ai/suggestions?endpointId=" + id("/api/orders"), null);
+        assertEquals(1, l.size());
+        assertEquals("high", l.get(0).path("priority").asText());
+        ObjectNode b = Json.obj().put("encode", true);
+        b.putArray("endpointIds").add(id("/api/orders"));
+        b.putArray("points").add("QUERY:user");
+        b.set("pointPayloads", l.get(0).path("payloads"));
+        String job = api("POST", "/api/fuzz/jobs", Json.write(b)).path("jobs").get(0).path("id").asText();
+        until("/api/fuzz/jobs/" + job);
+        pathPayloads();
+        assertTrue(new TreeSet<>(lab.requests).toString().contains("user=0+or+1") || lab.requests.toString().contains("user=0%20or%201"), lab.requests.toString());
+    }
+
+    /** "stats/" must arrive as a slash and "%73tats" as it is, or a recommended access rule bypass tests nothing. */
+    private void pathPayloads() throws Exception {
+        for (boolean syntax : new boolean[]{true, false}) {
+            int before = lab.requests.size();
+            ObjectNode b = Json.obj().put("encode", true).put("pathSyntax", syntax);
+            b.putArray("endpointIds").add(id("/admin/stats"));
+            b.putArray("points").add("PATH:segment2");
+            b.putObject("pointPayloads").putArray("PATH:segment2").add("stats/").add("%73tats").add("stats;a=b").add("1' or 1=1").add("../admin/keys");
+            until("/api/fuzz/jobs/" + api("POST", "/api/fuzz/jobs", Json.write(b)).path("jobs").get(0).path("id").asText());
+            String sent = String.join("\n", lab.requests.subList(before, lab.requests.size()));
+            assertEquals(syntax, sent.contains("GET /admin/stats/\n"), sent);
+            assertEquals(syntax, sent.contains("GET /admin/%73tats\n"), sent);
+            assertTrue(sent.contains("1%27") && sent.contains("..%2F"), "anything else is still encoded: " + sent);
+        }
+    }
+
+    @Test
+    @Order(6)
+    void theWatcherAuditsNewCodeWithoutTouchingTheTarget() throws Exception {
+        core.audits.clear("");
+        lab.requests.clear();
+        text("POST", "/api/ai/watcher", Json.write(run("audit", "fake-audit").put("on", true).put("audit", true).put("authorized", false)), 400);
+        quick();
+        assertTrue(api("POST", "/api/ai/watcher", Json.write(run("audit", "fake-audit").put("on", true).put("audit", true))).path("on").asBoolean());
+        JsonNode a = null;
+        for (int i = 0; i < 400; i++) {
+            a = api("GET", "/api/code/audit", null);
+            if (a.path("audited").asInt() == a.path("total").asInt()) break;
+            Thread.sleep(50);
+        }
+        assertEquals(a.path("total").asInt(), a.path("audited").asInt(), api("GET", "/api/ai/watcher", null).toString());
+        assertEquals(3, a.path("issues").size());
+        assertTrue(a.path("issues").findValuesAsText("status").stream().allMatch("open"::equals));
+        assertEquals(List.of(), lab.requests);
+        assertFalse(api("POST", "/api/ai/watcher", "{\"on\":false}").path("on").asBoolean());
+    }
+
+    /** Shortens the watcher's pauses. */
+    private void quick() throws Exception {
+        for (String f : List.of("tickMs", "quietMs")) {
+            var x = core.ai.watcher().getClass().getDeclaredField(f);
+            x.setAccessible(true);
+            x.setLong(core.ai.watcher(), 100);
+        }
+    }
+}

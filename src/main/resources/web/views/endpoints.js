@@ -97,6 +97,7 @@
           <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-samples" type="button">${OB.t('Request / Response')}</button></li>
           <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-schema" type="button">${OB.t('Schemas')}</button></li>
           <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-decoded" type="button" id="ep-dec-tab">${OB.t('Decoded')}</button></li>
+          <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-advice" type="button" id="ep-adv-tab">${OB.t('Recommended tests')}</button></li>
           ${(e.messages || []).length ? `<li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ept-messages" type="button">${OB.t('Messages')} (${e.messages.length})</button></li>` : ''}
         </ul>
         <div class="tab-content pt-2">
@@ -115,6 +116,7 @@
             ${Object.entries(e.responses || {}).map(([st, r]) => `<div class="form-label mt-2">${OB.t('Response')} ${OB.statusBadge(st)} ${OB.esc(r.contentType || '')} · ${r.count}x</div>${OB.raw(r.schema ? JSON.stringify(r.schema, null, 2) : '(no JSON schema)')}`).join('')}
           </div>
           <div class="tab-pane fade" id="ept-decoded">${OB.empty('Loading…')}</div>
+          <div class="tab-pane fade" id="ept-advice"></div>
           <div class="tab-pane fade" id="ept-messages">${(e.messages || []).slice().reverse().map((m) => `<div class="ws-msg"><div class="small text-body-secondary">
             ${m.client ? '↑ ' + OB.t('client') : '↓ ' + OB.t('server')} · ${OB.esc(new Date(m.ts).toLocaleTimeString())}${m.binary ? ' · ' + OB.t('binary (hex)') : ''}</div>${OB.raw(m.payload)}</div>`).join('')}</div>
         </div></div></div>`;
@@ -124,6 +126,7 @@
     };
     if (samples.length) { OB.$(panel, '#ep-sample').addEventListener('change', showSample); showSample(); }
     loadDecoded(panel, e.id);
+    loadAdvice(panel, e);
     OB.$(panel, '#ep-close').addEventListener('click', () => { selectedId = null; panel.innerHTML = placeholder(); renderTable(); });
     panel.firstElementChild.addEventListener('click', (ev) => {
       const act = ev.target.closest('[data-act]');
@@ -138,6 +141,27 @@
       if (row) row.scrollIntoView({ block: 'nearest' });
     }
     panel.scrollTop = 0;
+  }
+
+  /** Tests the AI recommended for this endpoint, and where the code uses its route. */
+  async function loadAdvice(panel, e) {
+    const box = OB.$(panel, '#ept-advice');
+    let list = [], code = [];
+    try {
+      list = await OB.api('/api/ai/suggestions?endpointId=' + encodeURIComponent(e.id));
+      code = ((await OB.api('/api/code')).routes || []).filter((r) => r.endpointId === e.id);
+    } catch (err) { box.innerHTML = OB.empty(OB.esc(err.message)); return; }
+    if (selectedId !== e.id) return;
+    OB.$(panel, '#ep-adv-tab').textContent = OB.t('Recommended tests') + ' (' + list.length + ')';
+    box.innerHTML = `${list.length ? OB.suggestionsHtml(list) : OB.empty(OB.t('No recommendation yet. The AI can read the captured requests and suggest tactics and payloads without sending anything to the target.'))}
+      <button class="btn btn-sm btn-outline-secondary mt-2" data-adv="1">${OB.t('Ask the AI for recommendations')}</button>
+      ${code.length ? `<div class="form-label mt-3">${OB.t('Used in code')}</div>${code.flatMap((r) => r.at).slice(0, 12).map((h) => `<a href="#" class="d-block small mono ellipsis" data-code="${OB.esc(h.fileId)}:${h.line}:${h.column}">${OB.esc(h.file)}:${h.line}</a>`).join('')}` : ''}`;
+    box.addEventListener('click', async (ev) => {
+      const c = ev.target.closest('[data-code]');
+      if (c) { ev.preventDefault(); const [id, line, column] = c.dataset.code.split(':'); OB.showCode(id, line, column); return; }
+      if (ev.target.closest('[data-adv]')) { OB.go('ai', { mode: 'advise', ids: [e.id] }); return; }
+      OB.suggestionClick(ev, (id) => list.find((s) => s.id === id));
+    });
   }
 
   /** Smart-decoded parameter values (Base64 / URL / hex / JWT / serialized …). */

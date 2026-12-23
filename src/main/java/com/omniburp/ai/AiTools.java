@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.omniburp.OmniBurpCore;
+import com.omniburp.code.AuditStore;
+import com.omniburp.code.CodeFile;
+import com.omniburp.code.Secrets;
 import com.omniburp.collect.ApiRepository;
 import com.omniburp.collect.AuthDetector;
 import com.omniburp.decode.MagicDecoder;
@@ -24,6 +27,8 @@ import com.omniburp.scan.Finding;
 import com.omniburp.scan.OptionSpec;
 import com.omniburp.scan.Probes;
 import com.omniburp.scan.ScanCheck;
+import com.omniburp.scan.Exchange;
+import com.omniburp.scan.checks.RaceCheck;
 import com.omniburp.scan.ScanContext;
 import com.omniburp.scan.ScanJob;
 import com.omniburp.scan.checks.Fingerprint;
@@ -38,6 +43,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -56,14 +62,17 @@ final class AiTools {
     /** Options that widen what a tool does to the target beyond detection. */
     private static final Set<String> RISKY_OPTIONS = Set.of("onlyUrldns");
 
-    private interface Tool {
+    interface Tool {
         JsonNode call(AiRun run, JsonNode args) throws Exception;
     }
 
-    private record Spec(String description, String schema, Tool tool) {}
+    /** {@code when}: which runs see the tool. */
+    private record Spec(String description, String schema, Predicate<AiRun> when, Tool tool) {}
 
     private final OmniBurpCore core;
     private final Map<String, Spec> tools = new LinkedHashMap<>();
+    final AuditTools audit;
+    final UnitTools units;
 
     AiTools(OmniBurpCore core) {
         this.core = core;
@@ -79,44 +88,55 @@ final class AiTools {
                 "{\"endpoint_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}", this::listChecks);
         add("run_checks", "Run scanner checks on endpoints. Checks are precise and cheap; choose only those that fit what you know about each endpoint. Returns findings, or a job id if still running.",
                 "{\"endpoint_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"checks\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"options\":{\"type\":\"object\",\"description\":\"{checkId: {option: value}}\"},\"wait_seconds\":{\"type\":\"integer\"}}",
-                this::runChecks, "endpoint_ids", "checks");
+                AiRun::sends, this::runChecks, "endpoint_ids", "checks");
         add("smart_fuzz", "Fuzz insertion points of one endpoint and get the responses that stand out from the original one, scored with named signals. "
                         + "Without 'sets' or 'payloads' the sets are picked per point. Give your own 'payloads' (raw values; they are encoded for their position) to follow up on something specific. Sets: "
                         + String.join(", ", SmartPayloads.SETS.keySet()) + ".",
                 "{\"endpoint_id\":{\"type\":\"string\"},\"points\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"insertion point keys; default: path ids, query and body\"},\"sets\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"payloads\":{\"type\":\"object\",\"description\":\"{pointKey: [values]}\",\"additionalProperties\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"wait_seconds\":{\"type\":\"integer\"}}",
-                this::smartFuzz, "endpoint_id");
+                AiRun::sends, this::smartFuzz, "endpoint_id");
         add("get_fuzz_result", "Full request and response of one fuzz result.",
-                "{\"job_id\":{\"type\":\"string\"},\"index\":{\"type\":\"integer\"}}", this::fuzzResult, "job_id", "index");
+                "{\"job_id\":{\"type\":\"string\"},\"index\":{\"type\":\"integer\"}}", AiRun::sends, this::fuzzResult, "job_id", "index");
         add("get_job", "Wait for a job you started and get its results.",
-                "{\"job_id\":{\"type\":\"string\"},\"wait_seconds\":{\"type\":\"integer\"}}", this::getJob, "job_id");
-        add("stop_job", "Stop a job you started.", "{\"job_id\":{\"type\":\"string\"}}", this::stopJob, "job_id");
+                "{\"job_id\":{\"type\":\"string\"},\"wait_seconds\":{\"type\":\"integer\"}}", AiRun::sends, this::getJob, "job_id");
+        add("stop_job", "Stop a job you started.", "{\"job_id\":{\"type\":\"string\"}}", AiRun::sends, this::stopJob, "job_id");
         add("send_request", "Send one request based on an endpoint's captured request, to verify a hypothesis or a finding. Credentials are filled in for you. "
                         + "The host cannot be changed. For WebSocket endpoints the body is the message to send.",
                 "{\"endpoint_id\":{\"type\":\"string\"},\"set\":{\"type\":\"object\",\"description\":\"{insertionPointKey: raw value}, encoded for its position\",\"additionalProperties\":{\"type\":\"string\"}},"
                         + "\"method\":{\"type\":\"string\"},\"target\":{\"type\":\"string\",\"description\":\"path and query on the same host\"},\"headers\":{\"type\":\"object\",\"description\":\"{name: value}; an empty value removes the header\",\"additionalProperties\":{\"type\":\"string\"}},"
-                        + "\"body\":{\"type\":\"string\"},\"session\":{\"type\":\"string\",\"description\":\"'anonymous' to drop all credentials, or the id of a configured session from list_sessions\"}}",
-                this::sendRequest, "endpoint_id");
+                        + "\"body\":{\"type\":\"string\"},\"session\":{\"type\":\"string\",\"description\":\"'anonymous' to drop all credentials, or the id of a configured session from list_sessions\"},"
+                        + "\"parallel\":{\"type\":\"integer\",\"description\":\"send this many copies at the same moment (2-30) to test for race conditions\"}}",
+                AiRun::sends, this::sendRequest, "endpoint_id");
         add("list_sessions", "List the identities the operator configured for access-control tests.", "{}", this::listSessions);
         add("decode", "Decode a value (URL, Base64, hex, gzip, JWT, serialized objects …), nested encodings included.",
                 "{\"value\":{\"type\":\"string\"}}", this::decode, "value");
-        add("report_finding", "Report a vulnerability you confirmed. evidence_ref must point to the exchange that proves it: a ref returned by send_request, run_checks or smart_fuzz.",
+        add("report_finding", "Report a vulnerability you confirmed. evidence_ref must point to the exchange that proves it: a ref returned by send_request, probe_route, run_checks or smart_fuzz. "
+                        + "A flaw that is plain in the code but cannot be exercised is reported with code_ref instead; it is marked as unverified.",
                 "{\"title\":{\"type\":\"string\"},\"severity\":{\"type\":\"string\",\"enum\":[\"critical\",\"high\",\"medium\",\"low\",\"info\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"certain\",\"firm\",\"tentative\"]},"
                         + "\"endpoint_id\":{\"type\":\"string\"},\"location\":{\"type\":\"string\",\"description\":\"insertion point\"},\"payload\":{\"type\":\"string\"},\"evidence\":{\"type\":\"string\",\"description\":\"the response excerpt that proves it\"},"
-                        + "\"detail\":{\"type\":\"string\",\"description\":\"what is wrong, impact, how to reproduce\"},\"remediation\":{\"type\":\"string\"},\"evidence_ref\":{\"type\":\"string\"}}",
-                this::report, "title", "severity", "endpoint_id", "evidence", "detail", "evidence_ref");
+                        + "\"detail\":{\"type\":\"string\",\"description\":\"what is wrong, impact, how to reproduce\"},\"remediation\":{\"type\":\"string\"},\"impact\":{\"type\":\"string\",\"description\":\"what an attacker gains, for the report\"},\"cwe\":{\"type\":\"string\",\"description\":\"e.g. CWE-639\"},"
+                        + "\"evidence_ref\":{\"type\":\"string\"},\"code_ref\":{\"type\":\"string\",\"description\":\"file_id:line of the vulnerable code\"}}",
+                AiRun::sends, this::report, "title", "severity", "evidence", "detail");
+        audit = new AuditTools(core, this);
+        units = new UnitTools(core, this);
     }
 
     private void add(String name, String description, String props, Tool t, String... required) {
+        add(name, description, props, r -> true, t, required);
+    }
+
+    void add(String name, String description, String props, Predicate<AiRun> when, Tool t, String... required) {
         ObjectNode schema = Json.obj().put("type", "object");
         schema.set("properties", Json.tree(props));
         schema.set("required", Json.valueToTree(required));
         schema.put("additionalProperties", false);
-        tools.put(name, new Spec(description, Json.write(schema), t));
+        tools.put(name, new Spec(description, Json.write(schema), when, t));
     }
 
-    ArrayNode describe() {
+    ArrayNode describe(AiRun run) {
         ArrayNode a = Json.arr();
-        tools.forEach((n, s) -> a.addObject().put("name", n).put("description", s.description).set("inputSchema", Json.tree(s.schema)));
+        tools.forEach((n, s) -> {
+            if (s.when.test(run)) a.addObject().put("name", n).put("description", s.description).set("inputSchema", Json.tree(s.schema));
+        });
         return a;
     }
 
@@ -124,6 +144,7 @@ final class AiTools {
     String call(AiRun run, String name, JsonNode args) throws Exception {
         Spec s = tools.get(name);
         if (s == null) throw new IllegalArgumentException("Unknown tool: " + name);
+        if (!s.when.test(run)) throw new IllegalArgumentException(name + " is not available in this run" + (run.sends() ? "" : ": it only recommends tests and sends no requests"));
         if (run.cancelled) throw new IllegalStateException("The run was stopped by the operator or a limit. Finish with your final answer.");
         run.toolCalls.incrementAndGet();
         AiRun.Event ev = null;
@@ -156,13 +177,32 @@ final class AiTools {
         }
     }
 
-    private static String summarise(String name, JsonNode o) {
+    private static String groups(JsonNode groups) {
+        List<String> l = new ArrayList<>();
+        for (JsonNode g : groups) l.add(g.path("count").asInt() + "x " + (g.has("error") ? "no answer" : "HTTP " + g.path("status").asInt()));
+        return String.join(", ", l);
+    }
+
+    static String summarise(String name, JsonNode o) {
         return switch (name) {
             case "list_endpoints" -> o.path("total").asInt() + " endpoint(s)";
             case "run_checks", "smart_fuzz", "get_job", "stop_job" -> o.path("job_id").asText() + " · " + o.path("status").asText()
                     + (o.has("findings") ? " · " + o.path("findings").size() + " finding(s)" : o.has("interesting") ? " · " + o.path("interesting").asInt() + " interesting" : "");
-            case "send_request" -> "HTTP " + o.path("status").asInt() + " · " + o.path("length").asInt() + " B · " + o.path("ms").asLong() + " ms";
+            case "send_request" -> o.has("groups") ? o.path("sent").asInt() + " at once · " + groups(o.path("groups")) : "HTTP " + o.path("status").asInt() + " · " + o.path("length").asInt() + " B · " + o.path("ms").asLong() + " ms";
             case "report_finding" -> o.path("id").asText();
+            case "next_units" -> o.path("units").size() + " unit(s)";
+            case "submit_unit" -> o.path("verdict").asText() + (o.path("issues").isEmpty() ? "" : " · " + o.path("issues").size() + " issue(s)");
+            case "list_issues" -> o.path("total").asInt() + " issue(s)";
+            case "verify_issue" -> o.path("status").asText();
+            case "code_overview" -> o.path("total").asInt() + " file(s)";
+            case "code_leads" -> o.path("total").asInt() + " lead(s)";
+            case "search_code" -> o.path("shown").asInt() + " match(es)";
+            case "read_code" -> o.path("file").asText();
+            case "run_sast" -> o.path("engine").asText() + " · " + o.path("status").asText() + " · " + o.path("results").asInt() + " result(s)";
+            case "fetch_code" -> o.path("received").asInt() + " of " + o.path("requested").asInt() + " file(s)";
+            case "probe_route" -> "HTTP " + o.path("status").asInt() + " · " + o.path("verdict").asText();
+            case "oob_payload" -> o.path("host").asText();
+            case "oob_poll" -> o.path("interactions").size() + " contact(s)";
             default -> "";
         };
     }
@@ -170,8 +210,10 @@ final class AiTools {
     // ------------------------------------------------------------------ limits
 
     private boolean allowed(AiRun run, Endpoint e) {
-        if (run.endpointIds != null) return run.endpointIds.contains(e.id);
-        return Boolean.TRUE.equals(e.inScope) && !Boolean.FALSE.equals(core.scopeCheck.apply(e.origin + e.path.replaceAll("[{}]", "")));
+        if (run.endpointIds != null && !run.endpointIds.contains(e.id)) return false;
+        // Burp's scope is asked again because it may have changed since the capture
+        Boolean now = core.scopeCheck.apply(e.origin + e.path.replaceAll("[{}]", ""));
+        return !Boolean.FALSE.equals(now) && (run.endpointIds != null || Boolean.TRUE.equals(e.inScope));
     }
 
     /** Endpoints this run may touch. */
@@ -183,7 +225,7 @@ final class AiTools {
         return endpoint(run, args.path("endpoint_id").asText());
     }
 
-    private Endpoint endpoint(AiRun run, String id) {
+    Endpoint endpoint(AiRun run, String id) {
         Endpoint e = core.repo.get(id);
         if (e == null || !allowed(run, e)) throw new IllegalArgumentException("Endpoint " + id + " is not one of this run's targets; use an id from list_endpoints");
         if (e.latest() == null) throw new IllegalArgumentException("Endpoint " + id + " has no captured request");
@@ -194,7 +236,21 @@ final class AiTools {
         return "DELETE".equalsIgnoreCase(method) || DESTRUCTIVE.matcher(path == null ? "" : path).find() || (operation != null && DESTRUCTIVE.matcher(operation).find());
     }
 
-    private static void refuseDestructive(AiRun run, String method, String path, String operation) {
+    /** Whether a request path is the endpoint's own, also when it is written differently (case, dots, encoding, matrix parameters). */
+    static boolean samePath(String template, String path) {
+        String p = RawRequest.decode(path).replace('\\', '/').replaceAll(";[^/]*", "").replaceAll("/+", "/");
+        java.util.ArrayDeque<String> out = new java.util.ArrayDeque<>();
+        for (String s : p.split("/")) {
+            if (s.equals("..")) out.pollLast();
+            else if (!s.isEmpty() && !s.equals(".")) out.addLast(s.toLowerCase(Locale.ROOT));
+        }
+        List<String> want = java.util.Arrays.stream(template.split("/")).filter(s -> !s.isEmpty()).toList(), have = List.copyOf(out);
+        if (want.size() != have.size()) return false;
+        for (int i = 0; i < have.size(); i++) if (!want.get(i).startsWith("{") && !want.get(i).equalsIgnoreCase(have.get(i))) return false;
+        return true;
+    }
+
+    static void refuseDestructive(AiRun run, String method, String path, String operation) {
         if (!run.allowDestructive && destructive(method, path, operation)) {
             throw new IllegalArgumentException("Refused: " + method + " " + path + (operation == null ? "" : " (" + operation + ")")
                     + " looks destructive and the operator did not allow destructive requests. Do not work around this; mention it in your summary if it matters.");
@@ -212,7 +268,7 @@ final class AiTools {
         return n;
     }
 
-    private int remaining(AiRun run) {
+    int remaining(AiRun run) {
         int left = run.maxRequests - used(run);
         if (left <= 0) throw new IllegalStateException("The request budget (" + run.maxRequests + ") is used up. Report what you confirmed and finish.");
         return left;
@@ -235,7 +291,7 @@ final class AiTools {
         while (!done.getAsBoolean() && !run.cancelled && System.nanoTime() < end) Thread.sleep(100);
     }
 
-    private static Set<String> strings(JsonNode a) {
+    static Set<String> strings(JsonNode a) {
         Set<String> out = new LinkedHashSet<>();
         if (a.isTextual()) out.add(a.asText());
         a.forEach(n -> out.add(n.asText()));
@@ -606,10 +662,15 @@ final class AiTools {
         Matcher mutation = MUTATION_FIELD.matcher(Text.nz(r.body));
         String op = mutation.find() ? mutation.group(1) : e.operation;
         refuseDestructive(run, override == null ? r.method : override.trim(), RawRequest.decode(r.target), op);
-        if (run.endpointIds == null && Boolean.FALSE.equals(core.scopeCheck.apply(e.origin + r.target))) throw new IllegalArgumentException("That URL is outside the target scope");
+        if (Boolean.FALSE.equals(core.scopeCheck.apply(e.origin + r.target))) throw new IllegalArgumentException("That URL is outside the target scope");
+        if (run.endpointIds != null && targets(run).stream().noneMatch(x -> x.origin.equals(e.origin) && samePath(x.path, r.path()))) {
+            throw new IllegalArgumentException("The operator selected individual endpoints; " + r.path() + " is not one of them");
+        }
 
         r.setHeader(ApiRepository.TOOL_HEADER, "ai");
         String raw = r.toRaw();
+        int copies = args.path("parallel").asInt(1);
+        if (copies > 1) return parallel(run, e, raw, Math.min(30, copies));
         run.direct.incrementAndGet();
         long t0 = System.nanoTime();
         RawResponse resp = core.sender.send(ScanContext.target(e), raw);
@@ -621,10 +682,47 @@ final class AiTools {
                 .put("request", Text.truncate(run.redactor.message(h, raw), 3000)).put("response", Text.truncate(run.redactor.message(h, resp.toRaw()), 10_000));
     }
 
+    /** The same request several times at once, answers grouped by how they look. */
+    private JsonNode parallel(AiRun run, Endpoint e, String raw, int copies) throws Exception {
+        if (copies > remaining(run)) throw new IllegalArgumentException("Only " + remaining(run) + " requests are left");
+        var target = ScanContext.target(e);
+        List<Exchange> all = RaceCheck.burst(copies, () -> {
+            run.direct.incrementAndGet();
+            long t0 = System.nanoTime();
+            try {
+                RawResponse resp = core.sender.send(target, raw);
+                return new Exchange(raw, resp, (System.nanoTime() - t0) / 1_000_000, null);
+            } catch (Exception x) {
+                return new Exchange(raw, null, (System.nanoTime() - t0) / 1_000_000, x.toString());
+            }
+        });
+        Map<String, List<Exchange>> groups = new LinkedHashMap<>();
+        for (Exchange x : all) groups.computeIfAbsent(x.ok() ? x.status() + " " + Text.sha1(x.body().replaceAll("\\d+", "0")) : "error", k -> new ArrayList<>()).add(x);
+        ObjectNode o = Json.obj().put("sent", copies).put("answered", (int) all.stream().filter(Exchange::ok).count());
+        o.put("note", "Answers that differ only in digits are one group. Compare with a single request sent afterwards.");
+        ArrayNode a = o.putArray("groups");
+        for (List<Exchange> g : groups.values()) {
+            Exchange x = g.get(0);
+            ObjectNode n = a.addObject().put("count", g.size()).put("status", x.status());
+            if (!x.ok()) {
+                n.put("error", x.error());
+                continue;
+            }
+            String ref = "req-" + run.direct.get() + "-" + a.size();
+            run.exchanges.put(ref, new AiRun.Sent(e.id, raw, x.response()));
+            n.put("ref", ref).put("response", Text.truncate(run.redactor.message(e.origin, x.response().toRaw()), 2500));
+        }
+        return o;
+    }
+
     // ------------------------------------------------------------------ reporting
 
     private JsonNode report(AiRun run, JsonNode args) {
-        Endpoint e = endpoint(run, args);
+        boolean proven = !Text.blank(args.path("evidence_ref").asText(""));
+        String codeRef = args.path("code_ref").asText("").trim();
+        if (!proven && codeRef.isEmpty()) throw new IllegalArgumentException("evidence_ref is required: verify with send_request first. Only a flaw that is plain in the code may be reported with code_ref instead.");
+        // a flaw in code may have no endpoint yet; a proven one always does
+        Endpoint e = !proven && Text.blank(args.path("endpoint_id").asText("")) ? null : endpoint(run, args);
         String sev = args.path("severity").asText().toLowerCase(Locale.ROOT);
         if (!Finding.SEVERITIES.contains(sev)) throw new IllegalArgumentException("severity must be one of " + Finding.SEVERITIES);
         String conf = args.path("confidence").asText("firm");
@@ -633,17 +731,51 @@ final class AiTools {
         if (title.isEmpty()) throw new IllegalArgumentException("title is required");
         Finding f = Finding.of(sev, Text.truncate(title, 300)).endpoint(e).confidence(conf)
                 .at(args.path("location").asText(null), args.path("payload").asText(null)).evidence(args.path("evidence").asText())
-                .detail(args.path("detail").asText()).remediation(args.path("remediation").asText(null)).extra("evidence_ref", args.path("evidence_ref").asText());
+                .detail(args.path("detail").asText()).remediation(args.path("remediation").asText(null)).extra("evidence_ref", args.path("evidence_ref").asText(null))
+                .extra("impact", args.path("impact").asText(null)).extra("cwe", args.path("cwe").asText(null));
+        if (!codeRef.isEmpty()) {
+            ObjectNode x = audit.excerpt(run, codeRef);
+            f.extra.setAll(x);
+            if (e == null) f.url = x.path("code_file").asText() + ":" + x.path("code_line").asInt();
+        }
+        if (!proven) {
+            f.confidence = "tentative";
+            f.extra("verified", "no — read in the code, not exercised");
+            save(run, f, args);
+        }
         f.check = "ai";
         f.checkName = run.providerName + " · " + run.model;
         f.category = "AI";
-        String at = attach(run, f, args.path("evidence_ref").asText());
-        if (!e.id.equals(at)) throw new IllegalArgumentException("evidence_ref belongs to a different endpoint (" + at + ")");
+        String at = proven ? attach(run, f, args.path("evidence_ref").asText()) : null;
+        if (proven && !e.id.equals(at)) throw new IllegalArgumentException("evidence_ref belongs to a different endpoint (" + at + ")");
         return Json.obj().put("id", run.report(f).id).put("ok", true);
     }
 
+    /** What was only read in code is kept with the results of code audits, so that it can be proven later. */
+    private void save(AiRun run, Finding f, JsonNode args) {
+        String[] ref = f.extra.path("code_ref").asText().split(":");
+        CodeFile file = core.code.file(ref[0]);
+        if (file == null) return;
+        AuditStore.Issue i = new AuditStore.Issue();
+        i.title = f.title;
+        i.severity = f.severity;
+        i.fileId = file.id;
+        i.file = file.name;
+        i.lang = file.lang;
+        i.line = Integer.parseInt(ref[1]);
+        i.detail = Secrets.mask(f.detail);
+        i.payload = Secrets.mask(Text.nz(f.payload));
+        i.remediation = Text.nz(f.remediation);
+        i.impact = args.path("impact").asText("");
+        i.cwe = args.path("cwe").asText("");
+        i.code = f.extra.path("code").asText();
+        i.endpointId = f.endpointId;
+        i.model = run.model;
+        f.extra("issue", core.audits.add(AuditStore.site(file.origin, core.code.folder()), i).id);
+    }
+
     /** Attaches the referenced exchange; returns the endpoint it was sent to. */
-    private String attach(AiRun run, Finding f, String ref) {
+    String attach(AiRun run, Finding f, String ref) {
         AiRun.Sent x = run.exchanges.get(ref);
         if (x != null) {
             f.request = Text.truncate(x.request(), 40_000);

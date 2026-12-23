@@ -2,14 +2,16 @@
 
 Burp Suite(Montoya API) 확장. 프록시를 지나는 트래픽 중 **타깃 스코프에 포함된 모든 통신**을 수집해 **OpenAPI 3.0** 명세로 정리하고,
 로컬 브라우저 대시보드에서 엔드포인트 탐색, 통합 스캐너(체크박스로 점검 항목 선택), 퍼징(ffuf), JWT 분석·위조,
-매직 디코더, 호출 흐름 분석을 수행합니다. **Claude Code**나 **GPT Codex**를 연결하면 AI 모델이 이 도구들을 직접 골라 실행합니다.
+매직 디코더, 호출 흐름 분석을 수행합니다. **Claude Code**나 **GPT Codex**를 연결하면 AI 모델이 이 도구들을 직접 골라 실행하고,
+통신에서 수집한 코드를 단위별로 오딧해 취약점을 저장하며, 엔드포인트마다 전술과 페이로드를 추천합니다.
 
 | 뷰 | 내용 |
 |---|---|
 | Overview | 수집 통계, 메서드/상태/호스트 분포, 플래그 요약 |
 | Endpoints | 경로 템플릿(`/users/{userId}`), 파라미터·스키마·응답 샘플, 종류(API·GraphQL·SOAP·WebSocket·스트림·페이지·정적·프리플라이트)와 플래그 필터, WebSocket 메시지 기록, 프록시 기록 가져오기 |
 | Fuzzer | 삽입 지점 선택(`${fuzz}` 미리보기) → 페이로드(사전/브루트/표현식/**스마트**) → 매처/필터 → ffuf 또는 내장 엔진 실행 → 이상 응답을 신호·점수로 정렬 |
-| **AI orchestrator** | Claude Code / GPT Codex와 모델 선택(CVP·Daybreak 포함) → 모델이 계획을 세우고 점검·스마트 퍼징·단일 요청을 골라 실행 → 증거가 있는 취약점만 보고 |
+| **AI orchestrator** | Claude Code / GPT Codex와 모델 선택(일반 계정으로 사용 가능, CVP·Daybreak는 선택) → **테스트**(계획·도구 선택·퍼징·증명) / **코드 오딧**(단위별로 읽고 저장) / **추천**(요청 없이 전술·페이로드만) |
+| **Code audit** | 스코프 안의 통신에서 모은 코드(라이브러리 제외, 소스맵 원본 복원), 코드 단위별 AI 오딧 진행률, 저장된 취약점, 코드에만 있는 경로 확인, CodeQL·Semgrep 분석, 보고서 |
 | **Scanner** | 대상 선택 → 취약점 분류별 체크박스로 점검 선택(옵션은 인라인) → 한 작업에서 순차 실행 → 결과 하나로 병합(심각도·점검·검색 필터, 요청/응답 상세) |
 | JWT | 트래픽에서 관찰된 토큰 목록, 디코드, 헤더/페이로드 편집 후 재서명(HS/RS/PS/ES/none, 키 생성), 검증, 약한 시크릿 크랙, 공격 변형 생성, 캡처 요청에 재전송 |
 | Decoder | 매직 디코드(URL·Base64/URL-safe·Hex·HTML·유니코드 이스케이프·gzip/zlib·Base32·JWT 중첩 자동 해제, 직렬화 포맷 탐지) + 수동 변환 체인. 요청/응답 뷰어에서 텍스트를 선택하면 **Decode selection** 버튼 표시 |
@@ -17,7 +19,7 @@ Burp Suite(Montoya API) 확장. 프록시를 지나는 트래픽 중 **타깃 �
 | Export | OpenAPI YAML/JSON 미리보기·다운로드(호스트/엔드포인트 선택) |
 | Settings | 프록시(Burp 포트 자동 감지), 도구 경로·버전, 원클릭 설치, 스레드/레이트/타임아웃 |
 
-사이드바는 **Attack**(AI orchestrator, Scanner, Fuzzer) · **Utilities**(JWT, Decoder) · **Analysis**(Flow, Export) · **System**으로 묶여 있으며,
+사이드바는 **Attack**(AI orchestrator, Code audit, Scanner, Fuzzer) · **Utilities**(JWT, Decoder) · **Analysis**(Flow, Export) · **System**으로 묶여 있으며,
 새 점검 기능은 사이드바가 아니라 Scanner의 체크박스 목록에 추가됩니다.
 
 ### Scanner 점검 목록
@@ -26,13 +28,18 @@ Burp Suite(Montoya API) 확장. 프록시를 지나는 트래픽 중 **타깃 �
 |---|---|---|---|
 | Access control | IDOR / access control | 내장 | 세션 교체·익명 재전송·ID 치환, 유사도 판정. 익명으로 열려 있는 공개 엔드포인트는 IDOR로 보지 않음 |
 | Authentication & tokens | JWT attacks | 내장 | 만료 없음/alg none(수동), 약한 HMAC 시크릿 크랙, 서명 미검증·alg=none 수락·만료 토큰 수락(능동) |
+| Access control | 403 / 401 bypass | 내장 | 거부된 경로를 끝 슬래시·인코딩·메서드·`X-Original-URL` 등으로 다시 요청. 로그인 화면이나 같은 거부 응답은 제외 |
+| Access control | CORS misconfiguration | 내장 | 임의 Origin·`null`·접두/접미 일치 우회 반영과 자격 증명 허용 여부. 공개 응답은 보고하지 않음 |
 | Injection | SQL injection | 내장 | 오류 기반(DB 오류 시그니처) + 불리언 기반(참/거짓 응답 비교, 2회 확인) |
 | Injection | sqlmap | 외부 | 캡처 요청을 `-r`로 전달, 프록시 경유, 타임아웃 감시 |
 | Injection | Template injection (SSTI) | 내장 | 10가지 템플릿 문법 산술 평가 + 엔진 지문(Jinja2·Tornado·Twig/Nunjucks·Mako·FreeMarker·ERB 등) |
 | Injection | SSTImap | 외부 | 파라미터 단위 SSTImap 실행 |
 | Injection | Prototype pollution (server-side) | 내장 | JSON `__proto__`/`constructor.prototype` — `json spaces` 들여쓰기 변화, 상속 속성 노출, 쿼리 문자열 경로. 탐지 후 원복 |
+| Injection | Blind injection, out-of-band | 내장 | SSRF·명령 실행·XXE·로그 조회 페이로드가 **Burp Collaborator**로 보내는 접속을 확인(Burp Suite Professional 필요) |
 | Deserialization | Insecure deserialization | 내장 | Java/.NET/ViewState/pickle/Ruby Marshal/PHP/node-serialize/YAML 탐지(원본·URL·Base64·Hex·gzip 래핑), 손상 객체 주입 오류 확인, Jackson `@class`·fastjson `@type`·Json.NET `$type` 다형성 타입 프로브 |
 | Deserialization | ysoserial (Java gadget) | 외부 | Java 직렬화 지점에 ysoserial 가젯을 생성·재전송해 역직렬화 싱크 확정. 기본 가젯은 **URLDNS**(조회만 수행, 코드 실행 없음) |
+| Business logic | Race condition | 내장 | 같은 요청을 동시에 여러 번 보내 한 번만 성공해야 할 동작이 여러 번 성공하는지 확인. 동작이 실제로 반복되므로 일괄 선택에서는 빠지며 직접 골라야 함(AI 테스트에서는 모델이 고를 수 있음) |
+| Discovery | Hidden parameters | 내장 | 문서와 화면에 없는 파라미터(`debug`, `admin` …)와 코드에서 찾은 이름을 묶음으로 시험해 응답이 달라지는 것만 보고 |
 | Framework / misconfiguration | Framework exposure & fingerprint | 내장 | Spring·Express·Django·Laravel·Rails·ASP.NET 등 지문, Actuator·.git·.env·GraphQL introspection·Swagger·H2 console·pprof 등 25개 경로(soft-404 비교), 디버그 페이지·스택 트레이스 |
 | Known vulnerabilities (CVE) | Nuclei templates | 외부 | 심각도/태그/템플릿 지정, 지문 기반 태그 자동 선택 옵션 |
 
@@ -130,15 +137,31 @@ UPDATE/DELETE 문의 조건이 넓어지지 않습니다.
    ```
 
 2. **AI orchestrator**에서 대상(타깃 스코프 전체 또는 직접 선택), 모델, 집중할 내용, 요청 수·시간 한도를 정하고 시작합니다.
-3. 계획, 도구 호출, 발견 항목이 실시간으로 표시됩니다. 발견 항목마다 증거가 된 요청과 응답이 붙습니다.
+3. 계획, 도구 호출, 발견 항목이 실시간으로 표시됩니다. 발견 항목마다 증거가 된 요청과 응답이 붙고, 바로 제출할 수 있는 보고서(Markdown)로 복사하거나 내려받을 수 있습니다.
 
-| 제공자 | 모델 | 보안 작업용 접근 |
+**CVP나 Daybreak 승인이 없어도 모델을 고르고 실행할 수 있습니다.** 목록은 "모든 계정에서 사용 가능"과 승인 계정 전용으로 나뉘고 기본값은 항상 일반 모델입니다.
+계정에서 쓸 수 없는 모델이나 프로그램을 고르면 실행이 실패하지 않고 일반 모델로 바꿔 계속하며, 바뀐 사실을 실행 카드에 표시합니다.
+
+> 모델을 고를 수 있는 것과 모델이 작업을 받아들이는 것은 다릅니다. 승인이 없는 계정에서는 허가받은 대상이라도 제공사가 보안 작업을 거절할 수 있습니다.
+> 2026-12-23에 Daybreak가 없는 ChatGPT 계정으로 로컬 랩을 시험했을 때 `gpt-6.3-astra`는 코드 오딧과 추천을 모두 거절했고, `gpt-6-astra`는 코드 오딧을 거절하고 추천에서는 페이로드를 빼고 검토 의견만 냈습니다.
+> 같은 날 Claude Code의 기본 모델 `claude-opus-5-6`은 같은 랩에서 코드 오딧, 추천, 테스트를 모두 끝까지 수행했습니다. 결과는 계정과 대상에 따라 다를 수 있습니다.
+> OmniBurp는 거절을 우회하지 않고 이유를 표시한 뒤 멈춥니다. 수집, 코드 단서와 경로 추출, CodeQL·Semgrep 분석, 스캐너, 스마트 퍼징은 AI 없이 동작합니다.
+
+| 제공자 | 모델 | 보안 작업용 접근(선택) |
 |---|---|---|
 | Claude Code | Opus 5.6, Sonnet 5.6, Mythos 5.2, Fable 5.2, Haiku 5.5, 또는 ID 직접 입력 | **CVP**(Cyber Verification Program): 전용 모델 ID는 없고, Anthropic이 조직을 인증하면 같은 모델이 보안 작업을 덜 거절합니다 |
 | GPT Codex | 로그인한 계정에서 쓸 수 있는 모델 목록을 자동으로 읽음, 또는 ID 직접 입력 | **Daybreak**: 모델과 함께 사이버 액세스 프로그램(`daybreak_blue` 등)을 고릅니다. `gpt-daybreak-blue-latest`는 ChatGPT 로그인으로는 쓸 수 없고 OpenAI API 키 로그인이 필요합니다 |
 
+| 모드 | 하는 일 | 대상에 보내는 요청 |
+|---|---|---|
+| 테스트 | 통신과 코드를 함께 읽고 계획을 세운 뒤 점검·스마트 퍼징·단일 요청(동시 전송 포함)을 골라 취약점을 증명 | 있음(한도 적용) |
+| 코드 오딧 | 수집한 코드를 단위별로 하나씩 읽고 결과를 저장. "검증"을 켜면 찾은 취약점을 실제 요청으로 확인 | 검증을 켠 경우만 |
+| 추천 | 엔드포인트마다 노릴 취약점, 이유, 순서, 판정 기준, 삽입 지점별 페이로드, 쓸 점검을 제안. 버튼 하나로 퍼징·점검·AI 테스트로 이어짐 | 없음 |
+
 모델이 쓸 수 있는 도구: 엔드포인트 조회, 점검 목록·실행(내장 점검과 sqlmap·SSTImap·nuclei·ysoserial), 스마트 퍼징(자동 세트 또는 모델이 만든 페이로드),
-단일 요청 전송, 디코드, 계획 갱신, 취약점 보고.
+단일 요청 전송, 코드 읽기·검색, CodeQL·Semgrep 실행, 코드에서 찾은 경로 확인, Collaborator 페이로드, 디코드, 계획 갱신, 취약점 보고.
+
+**브라우징 중 자동 실행**을 켜면 새로 수집된 코드를 오딧하고 새 엔드포인트의 테스트를 추천합니다. 기본은 꺼져 있고, 켜도 대상에는 요청을 보내지 않으며, 시간당 실행 수를 제한할 수 있습니다.
 
 다음 제한은 프롬프트가 아니라 서버에서 강제합니다.
 
@@ -149,6 +172,20 @@ UPDATE/DELETE 문의 조건이 넓어지지 않습니다.
 - 보고하려면 실제로 주고받은 요청을 증거로 지정해야 합니다.
 
 > 실행하는 동안 대상의 요청과 응답이 Anthropic 또는 OpenAI로 전송됩니다. 쿠키, 토큰, 비밀번호는 기본으로 가려서 보내지만 개인정보 같은 본문 내용은 가리지 않습니다.
+
+### 코드 오딧
+
+1. 스코프 안의 응답에서 JavaScript, HTML 인라인 스크립트, 소스맵(원본 파일)을 모읍니다. 라이브러리(jQuery, React, `node_modules` 등)는 제외합니다. 직접 가진 소스 폴더도 추가할 수 있습니다.
+2. 코드를 함수·클래스 경계에서 **코드 단위**로 나눕니다. 위험해 보이는 단위부터 AI가 하나씩 읽고 `취약 / 이상 없음 / 불명확`을 남깁니다. 단위 수가 많으면 세션을 나눠 이어서 진행합니다.
+3. 취약점은 코드 위치, 데이터 흐름, 페이로드, 검증 방법과 함께 `~/.omniburp/audits`에 저장되어 Burp를 다시 시작해도 남습니다. 내용이 바뀌지 않은 단위는 다시 오딧하지 않습니다.
+4. 코드를 읽어서만 찾은 취약점은 **미검증**, 실제 요청으로 증명한 것은 **검증됨**으로 구분합니다. 오탐·수정됨은 직접 표시할 수 있습니다.
+
+정적 분석기는 단서를 더하는 역할입니다. **CodeQL**이 설치되어 있으면 먼저 쓰고(함수와 파일을 넘나드는 데이터 흐름 추적), 없으면 Semgrep/Opengrep을 씁니다. 결과는 해당 코드 단위에 붙어 AI가 하나씩 확인합니다.
+다른 곳에서 만든 SARIF 파일도 가져올 수 있습니다. **Settings → AI 오딧 지침**에 쓰던 오딧 스킬(`SKILL.md`)을 지정하면 AI가 그 지침을 따릅니다.
+
+### 버그바운티 프로그램 설정
+
+**Settings → 버그바운티 프로그램**에서 모든 요청에 붙일 식별 헤더, AI가 지켜야 할 규칙, 모든 도구를 합친 요청 속도 제한을 정합니다. 헤더와 속도 제한은 내장 엔진과 외부 도구에 모두 적용됩니다.
 
 대시보드는 `127.0.0.1`의 17860–17862 포트(모두 사용 중이면 임의 포트)에서 열립니다.
 
@@ -175,6 +212,8 @@ OmniBurp는 도구를 **번들하지 않고** 외부 프로세스로 실행합�
 | [sqlmap](https://github.com/sqlmapproject/sqlmap) | Scanner → sqlmap | `~/.omniburp/tools/sqlmap` / `git clone` (Python 3 필요, 추가 의존성 없음) |
 | [ysoserial](https://github.com/frohoff/ysoserial) | Scanner → ysoserial | `~/.omniburp/tools/ysoserial/ysoserial-all.jar` / 릴리스 jar 다운로드 (Java 필요; Java 9+에서는 `--add-opens` 자동 적용) |
 | [SSTImap](https://github.com/vladko312/SSTImap) | Scanner → SSTImap | `~/.omniburp/tools/SSTImap` / `git clone` + 도구 전용 venv(`.venv`)에 `requirements.txt` 설치 (Python 3 필요) |
+| [CodeQL CLI](https://github.com/github/codeql-cli-binaries) | Code audit | `~/.omniburp/tools/codeql`, PATH / 공식 릴리스 다운로드(약 420 MB, SHA-256 확인) |
+| [Semgrep](https://github.com/semgrep/semgrep) / Opengrep | Code audit | PATH, `~/.omniburp/tools/semgrep` / 전용 venv에 `pip install` |
 
 Python 도구의 의존성은 도구 폴더의 전용 가상환경에 설치되므로 사용자 Python 패키지 버전을 바꾸지 않습니다.
 
@@ -200,11 +239,12 @@ com.omniburp
 ├─ OmniBurpExtension / OmniBurpCore / DevServer
 ├─ collect   트래픽 정규화, 경로 템플릿, 스키마 추론, 인증 감지, ApiRepository
 ├─ openapi   OpenAPI 3.0.3 내보내기
-├─ ai        Claude Code·Codex 실행, MCP 서버와 도구, 한도·마스킹
+├─ ai        Claude Code·Codex 실행, MCP 서버와 도구, 한도·마스킹, 자동 실행, 추천, 보고서
+├─ code      코드 수집, 단서 추출, 코드 단위 분할, 오딧 저장소, CodeQL·Semgrep 연결, 경로 확인
 ├─ fuzz      삽입 지점, 페이로드 생성, 매처, ffuf 엔진
 ├─ idor      세션 교체·ID 치환 엔진, 유사도
 ├─ scan      ScanCheck 플러그인, ScanManager(작업·병합), Finding, OptionSpec
-│  └─ checks IDOR, JWT, SQLi, sqlmap, SSTI, SSTImap, Prototype pollution, Deserialization, ysoserial, Framework, Nuclei
+│  └─ checks IDOR, JWT, 403 우회, CORS, OOB, 경쟁 상태, 숨은 파라미터, SQLi, sqlmap, SSTI, SSTImap, Prototype pollution, Deserialization, ysoserial, Framework, Nuclei
 ├─ jwt       JWT 파싱·서명(HS/RS/PS/ES)·키(PEM/JWK)·공격 변형·크랙
 ├─ decode    코덱, 매직 디코더, 변환 체인, 직렬화 포맷 탐지
 ├─ flow      흐름 그래프 빌더
@@ -250,6 +290,8 @@ com.omniburp
   JWT 도구(크랙·위조·재전송·RS/ES 서명), 디코더, IDOR, 다중 점검 병합 — 각 점검은 안전한 비교 대상에서 오탐이 없어야 통과
 - `AiToolsTest` — AI가 쓰는 도구의 제한: 대상, 파괴적 요청, 한도, 옵션, 인증 정보 마스킹, 증거 확인, MCP 인증
 - `AiOrchestratorE2eTest` — 두 CLI를 흉내 내는 실제 자식 프로세스로 실행부터 발견 항목까지 확인 (AI 서비스에는 접속하지 않음)
+- `BountyE2eTest` — 코드 단위별 오딧·검증·저장·재시작 후 유지, 추천에서 퍼징까지, 자동 실행, 새 점검 5종(각각 안전한 비교 대상 포함), 프로그램 헤더와 속도 제한, 보고서 마스킹
+- `CodeAnalysisTest`, `CodeUnitsTest`, `InstallZipTest` — 단서 추출, 단위 분할, SARIF 가져오기(예제 파일), 다운로드 체크섬 확인
 - `ExternalToolsE2eTest` — 실제 nuclei·sqlmap·SSTImap을 테스트 프록시 경유로 랩에 실행 (도구가 없으면 건너뜀)
 - `FfufFlowTest` — 실제 ffuf를 테스트 프록시 경유로 실행 (ffuf 없으면 건너뜀)
 

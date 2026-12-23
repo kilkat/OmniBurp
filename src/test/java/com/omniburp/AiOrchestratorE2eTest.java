@@ -121,7 +121,26 @@ class AiOrchestratorE2eTest {
         }
         assertFalse(l.toString().contains("someone@example.test"), "account details stay out of the dashboard");
         assertTrue(l.get(0).path("models").findValuesAsText("id").containsAll(List.of("claude-opus-5-6", "claude-mythos-5-2")));
-        assertTrue(l.get(1).path("models").findValuesAsText("id").contains("gpt-daybreak-blue-latest"));
+        for (JsonNode p : l) assertFalse(p.path("models").get(0).path("restricted").asBoolean(), "the first choice works with any account");
+    }
+
+    /** An account without CVP or Daybreak: whatever it picks, the run goes on with a model it can use. */
+    @Test
+    void unavailableModelsAndProgramsAreReplaced() throws Exception {
+        JsonNode r = attack("codex", request("codex", "fake-no-program").put("program", "daybreak_blue"));
+        assertEquals("fake-no-program", r.path("model").asText(), "only the program is dropped");
+        assertEquals("standard", r.path("program").asText());
+        assertEquals("daybreak_blue", r.path("requestedProgram").asText());
+        assertTrue(r.path("events").toString().contains("Daybreak isn't available"), "the reason is on the timeline");
+
+        r = attack("claude", request("claude", "fake-no-access"));
+        assertEquals("claude-opus-5-6", r.path("model").asText());
+        assertEquals("fake-no-access", r.path("requestedModel").asText());
+
+        JsonNode refused = finish(api("POST", "/api/ai/runs", Json.write(request("claude", "fake-refused")), 200));
+        assertEquals("failed", refused.path("status").asText(), "a refusal is explained, not worked around");
+        assertEquals("fake-refused", refused.path("model").asText());
+        assertTrue(refused.path("error").asText().contains("Cyber Verification Program"), refused.path("error").asText());
     }
 
     @Test

@@ -115,7 +115,9 @@ public class NucleiCheck implements ScanCheck {
             if (!sev.isEmpty()) cmd.addAll(List.of("-severity", String.join(",", sev)));
             if (!tags.isEmpty()) cmd.addAll(List.of("-tags", String.join(",", tags).replace(" ", "")));
             if (!templates.isEmpty()) cmd.addAll(List.of("-t", templates));
-            if (rate > 0) cmd.addAll(List.of("-rl", String.valueOf(rate)));
+            int limit = rate > 0 ? rate : ctx.settings().rate();
+            if (limit > 0) cmd.addAll(List.of("-rl", String.valueOf(limit)));
+            for (var h : ctx.settings().programHeaders()) cmd.addAll(List.of("-H", h.name + ": " + h.value));
             String proxy = ctx.settings().proxyUrl();
             if (proxy != null) cmd.addAll(List.of("-proxy", proxy));
             cmd.addAll(List.of("-H", ApiRepository.TOOL_HEADER + ": nuclei"));

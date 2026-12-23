@@ -111,7 +111,7 @@ final class McpServer {
                 result.put("instructions", "Security testing tools for the endpoints captured by OmniBurp. Every call is limited to the operator's selected targets.");
             }
             case "ping" -> { }
-            case "tools/list" -> result.set("tools", tools.describe());
+            case "tools/list" -> result.set("tools", tools.describe(run));
             case "tools/call" -> {
                 String text;
                 boolean failed = false;

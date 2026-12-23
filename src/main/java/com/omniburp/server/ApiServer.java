@@ -248,6 +248,7 @@ public class ApiServer {
         });
         post("/api/collect/clear", c -> {
             core.repo.clear();
+            core.code.clear();
             return Json.obj().put("ok", true);
         });
 
@@ -364,6 +365,87 @@ public class ApiServer {
             return Json.obj().put("ok", true);
         });
 
+        get("/api/ai/suggestions", c -> core.ai.suggestions(c.q("endpointId")));
+        get("/api/ai/watcher", c -> core.ai.watcher().view());
+        post("/api/ai/watcher", c -> {
+            JsonNode b = c.json();
+            return b.path("on").asBoolean(false) ? core.ai.watcher().start(b) : core.ai.watcher().stop();
+        });
+        get("/api/ai/runs/([^/]+)/report", c -> {
+            var r = aiRun(c);
+            var w = new com.omniburp.ai.ReportWriter(c.q("lang"));
+            List<Finding> l = r.findingsCopy();
+            l.sort(java.util.Comparator.comparingInt(f -> Finding.rank(f.severity)));
+            return markdown(c, "omniburp-" + r.id, w.all(r.providerName + " · " + r.model, r.summary, l.stream().map(w::finding).toList()));
+        });
+        get("/api/ai/runs/([^/]+)/findings/([^/]+)/report", c -> {
+            Finding f = aiRun(c).finding(c.param(1));
+            if (f == null) throw new HttpError(404, "Unknown finding");
+            return markdown(c, "omniburp-" + f.id, new com.omniburp.ai.ReportWriter(c.q("lang")).finding(f));
+        });
+
+        // ---- code
+        get("/api/code", c -> core.code.overview());
+        get("/api/code/version", c -> Json.obj().put("code", core.code.version()).put("audits", core.audits.version()).put("busy", core.code.busy()).put("folder", core.code.folder() != null));
+        get("/api/code/files/([^/]+)", c -> {
+            var f = core.code.file(c.param(0));
+            if (f == null) throw new HttpError(404, "Unknown file");
+            int line = Math.max(1, c.qi("line", 1)), col = Math.max(1, c.qi("column", 1));
+            return Json.obj().put("name", f.name).put("lang", f.lang).put("lines", f.lines).put("size", f.size).put("line", line)
+                    .put("text", com.omniburp.code.Secrets.mask(f.read(line, col, Math.max(1, Math.min(2000, c.qi("count", 200))), 60_000)));
+        });
+        get("/api/code/search", c -> core.code.search(f -> true, c.q("q"), "1".equals(c.q("regex")), Math.max(1, Math.min(300, c.qi("limit", 100)))));
+        post("/api/code/folder", c -> {
+            core.code.loadFolder(c.json().path("path").asText(""));
+            return Json.obj().put("ok", true);
+        });
+        post("/api/code/fetch", c -> {
+            // only the site the referring script was captured from, and never outside Burp's scope
+            List<String> urls = core.code.missing(f -> Boolean.TRUE.equals(f.inScope) || core.mode.equals("dev") && f.inScope == null);
+            int ok = core.probe.fetch(urls, core.code, 60, u -> !Boolean.FALSE.equals(core.scopeCheck.apply(u)));
+            return Json.obj().put("referenced", urls.size()).put("received", ok);
+        });
+        post("/api/code/probe", c -> {
+            JsonNode b = c.json();
+            String origin = b.path("origin").asText(), method = b.path("method").asText("GET").toUpperCase(java.util.Locale.ROOT);
+            Endpoint donor = core.probe.donor(origin);
+            if (donor == null) throw new IllegalArgumentException("Nothing captured on " + origin + " can serve as a template");
+            if (!method.matches("[A-Z]{3,10}")) throw new IllegalArgumentException("Invalid method");
+            String path = core.probe.fill(origin, b.path("path").asText());
+            if (!path.startsWith("/") || path.startsWith("//") || path.matches("(?s).*[\\s\\x00-\\x1f#].*")) throw new IllegalArgumentException("path must start with / and contain no spaces");
+            if (Boolean.FALSE.equals(core.scopeCheck.apply(origin + path))) throw new IllegalArgumentException("That URL is outside the target scope");
+            var r = core.probe.probe(donor, method, path, null, b.path("body").asText(""));
+            ObjectNode o = Json.obj().put("verdict", r.verdict()).put("status", r.response().status).put("request", r.request()).put("response", Text.truncate(r.response().toRaw(), 60_000));
+            if (r.endpointId() != null) o.put("endpointId", r.endpointId());
+            return o;
+        });
+        get("/api/code/sast", c -> core.sast.view());
+        post("/api/code/sast", c -> core.sast.start(c.json().path("engine").asText("")));
+        post("/api/code/sast/cancel", c -> Json.obj().put("ok", core.sast.cancel()));
+        post("/api/code/sast/import", c -> Json.obj().put("results", core.sast.importSarif(c.json().path("sarif").asText())));
+        get("/api/code/audit", c -> core.audits.view(core.code));
+        get("/api/code/issues/([^/]+)", c -> issue(c));
+        post("/api/code/issues/([^/]+)", c -> {
+            issue(c);
+            String status = c.json().path("status").asText();
+            if (!com.omniburp.code.AuditStore.STATUSES.contains(status)) throw new IllegalArgumentException("status must be one of " + com.omniburp.code.AuditStore.STATUSES);
+            return core.audits.update(c.param(0), i -> i.status = status);
+        });
+        delete("/api/code/issues/([^/]+)", c -> Json.obj().put("ok", core.audits.delete(c.param(0))));
+        get("/api/code/issues/([^/]+)/report", c -> {
+            var i = issue(c);
+            return markdown(c, "omniburp-" + i.id, new com.omniburp.ai.ReportWriter(c.q("lang")).issue(i, issueUrl(i)));
+        });
+        get("/api/code/report", c -> {
+            var w = new com.omniburp.ai.ReportWriter(c.q("lang"));
+            return markdown(c, "omniburp-code-audit", w.all("ko".equals(c.q("lang")) ? "코드 오딧 결과" : "Code audit", "",
+                    core.audits.issues().stream().filter(i -> i.status.equals("open") || i.status.equals("verified")).map(i -> w.issue(i, issueUrl(i))).toList()));
+        });
+        post("/api/code/audit/clear", c -> {
+            core.audits.clear(c.json().path("site").asText(""));
+            return Json.obj().put("ok", true);
+        });
+
         // ---- IDOR / sessions
         get("/api/rbac/sessions", c -> core.idor.sessions());
         post("/api/rbac/sessions", c -> {
@@ -412,6 +494,18 @@ public class ApiServer {
             if (f == null) throw new HttpError(404, "Unknown finding");
             return f;
         });
+        get("/api/scan/jobs/([^/]+)/report", c -> {
+            ScanJob j = scanJob(c.param(0));
+            var w = new com.omniburp.ai.ReportWriter(c.q("lang"));
+            List<Finding> l = new ArrayList<>(j.findingsCopy());
+            l.sort(java.util.Comparator.comparingInt(f -> Finding.rank(f.severity)));
+            return markdown(c, "omniburp-" + j.id, w.all(j.label, "", l.stream().map(w::finding).toList()));
+        });
+        get("/api/scan/jobs/([^/]+)/findings/([^/]+)/report", c -> {
+            Finding f = scanJob(c.param(0)).finding(c.param(1));
+            if (f == null) throw new HttpError(404, "Unknown finding");
+            return markdown(c, "omniburp-" + f.id, new com.omniburp.ai.ReportWriter(c.q("lang")).finding(f));
+        });
         post("/api/scan/jobs/([^/]+)/cancel", c -> Json.obj().put("ok", core.scans.cancel(c.param(0))));
 
         // ---- JWT
@@ -452,6 +546,23 @@ public class ApiServer {
         });
         get("/api/decode/ops", c -> Json.valueToTree(Transformer.OPS));
         get("/api/endpoints/([^/]+)/decoded", c -> decodedParams(c.param(0)));
+    }
+
+    private com.omniburp.code.AuditStore.Issue issue(Ctx c) {
+        var i = core.audits.issue(c.param(0));
+        if (i == null) throw new HttpError(404, "Unknown issue");
+        return i;
+    }
+
+    private String issueUrl(com.omniburp.code.AuditStore.Issue i) {
+        Endpoint e = i.endpointId == null ? null : core.repo.get(i.endpointId);
+        return e == null ? i.request != null && i.site.startsWith("http") ? i.site + "/" : null : e.origin + e.path;
+    }
+
+    private static Object markdown(Ctx c, String name, String text) throws IOException {
+        if (c.q("download") != null) c.ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + name.replaceAll("[^A-Za-z0-9.-]", "_") + ".md\"");
+        c.send(200, "text/markdown; charset=utf-8", text.getBytes(StandardCharsets.UTF_8));
+        return null;
     }
 
     private ScanJob scanJob(String id) {

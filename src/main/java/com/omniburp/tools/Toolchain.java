@@ -18,6 +18,7 @@ public class Toolchain {
     public static final String NUCLEI_MODULE = "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest";
     public static final String SSTIMAP_REPO = "https://github.com/vladko312/SSTImap.git";
     public static final String SQLMAP_REPO = "https://github.com/sqlmapproject/sqlmap.git";
+    private static final String CODEQL_URL = "https://github.com/github/codeql-cli-binaries/releases/latest/download/";
     public static final String YSOSERIAL_URL = "https://github.com/frohoff/ysoserial/releases/latest/download/ysoserial-all.jar";
 
     private final AppSettings settings;
@@ -34,6 +35,22 @@ public class Toolchain {
 
     public Optional<Path> nuclei() {
         return ToolLocator.find(settings.get().nucleiPath, "nuclei");
+    }
+
+    /** Semgrep or its fork Opengrep, which takes the same options: configured, own virtualenv, then PATH. */
+    public Optional<Path> semgrep() {
+        String exe = ToolLocator.WINDOWS ? ".exe" : "";
+        Path venv = ToolLocator.toolsDir().resolve("semgrep").resolve(".venv").resolve(ToolLocator.WINDOWS ? "Scripts" : "bin").resolve("semgrep" + exe);
+        Optional<Path> own = Files.isRegularFile(venv) ? Optional.of(venv) : Optional.empty();
+        if (!settings.get().semgrepPath.isBlank()) return ToolLocator.find(settings.get().semgrepPath, "semgrep");
+        return own.or(() -> ToolLocator.find(null, "semgrep")).or(() -> ToolLocator.find(null, "opengrep"));
+    }
+
+    /** CodeQL: configured, OmniBurp's own copy, then PATH. */
+    public Optional<Path> codeql() {
+        Path own = ToolLocator.toolsDir().resolve("codeql").resolve(ToolLocator.WINDOWS ? "codeql.exe" : "codeql");
+        if (settings.get().codeqlPath.isBlank() && Files.isRegularFile(own)) return Optional.of(own);
+        return ToolLocator.find(settings.get().codeqlPath, "codeql");
     }
 
     public Optional<Path> python() {
@@ -135,6 +152,8 @@ public class Toolchain {
         java().ifPresent(p -> y.put("java", p.toString()));
         if (java().isEmpty()) y.put("hint", "Java launcher not found (set Java path)");
         o.set("ysoserial", y);
+        o.set("semgrep", entry("semgrep", semgrep(), List.of("--version")));
+        o.set("codeql", entry("codeql", codeql(), List.of("version", "--format=terse")));
         ObjectNode g = Json.obj();
         g.put("go", go().map(Path::toString).orElse(null));
         g.put("git", git().map(Path::toString).orElse(null));
@@ -157,7 +176,9 @@ public class Toolchain {
         e.put("installed", p.isPresent());
         p.ifPresent(path -> {
             e.put("path", path.toString());
-            e.put("version", version(id, path, versionArgs));
+            String v = version(id, path, versionArgs), why = Procs.blocked(v);
+            e.put("version", why == null ? v : "blocked");
+            if (why != null) e.put("installed", false).put("hint", why);
         });
         return e;
     }
@@ -174,6 +195,13 @@ public class Toolchain {
             case "sstimap" -> installGit("sstimap", SSTIMAP_REPO, "SSTImap", "sstimap.py", true);
             case "sqlmap" -> installGit("sqlmap", SQLMAP_REPO, "sqlmap", "sqlmap.py", false);
             case "ysoserial" -> installYsoserial();
+            case "semgrep" -> installSemgrep();
+            case "codeql" -> installs.submit("install", "install codeql", job -> {
+                String os = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT);
+                installZip(job, CODEQL_URL + "codeql-" + (ToolLocator.WINDOWS ? "win64" : os.contains("mac") ? "osx64" : "linux64") + ".zip", ToolLocator.toolsDir(), "codeql");
+                versions.clear();
+                if (job.error == null) job.addLog("Installed codeql → " + codeql().map(Path::toString).orElse("(not found)") + ". Its queries are downloaded with the first analysis.");
+            });
             default -> throw new IllegalArgumentException("Unknown tool: " + id);
         };
     }
@@ -193,6 +221,108 @@ public class Toolchain {
             } else {
                 job.addLog("Installed " + id + " → " + (id.equals("ffuf") ? ffuf() : nuclei()).map(Path::toString).orElse("(not found on PATH; check GOPATH/bin)"));
             }
+        });
+    }
+
+    /** Downloads an archive with one top folder {@code name}, checks it against the published SHA-256 and puts it into {@code dir}. */
+    static void installZip(ToolJob job, String url, Path dir, String name) throws Exception {
+        Files.createDirectories(dir);
+        Path zip = dir.resolve(name + ".zip.part"), fresh = dir.resolve(name + ".new");
+        job.command = "GET " + url;
+        try {
+            var client = java.net.http.HttpClient.newBuilder().followRedirects(java.net.http.HttpClient.Redirect.NORMAL).connectTimeout(java.time.Duration.ofSeconds(20)).build();
+            var sum = client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(url + ".checksum.txt")).timeout(java.time.Duration.ofMinutes(1)).header("User-Agent", "OmniBurp").build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+            String want = sum.body().trim().split("\\s+")[0].toLowerCase(java.util.Locale.ROOT);
+            if (sum.statusCode() != 200 || !want.matches("[0-9a-f]{64}")) throw new java.io.IOException("No checksum published for " + url);
+            job.addLog("Downloading " + url);
+            var r = client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(url)).header("User-Agent", "OmniBurp").build(), java.net.http.HttpResponse.BodyHandlers.ofInputStream());
+            if (r.statusCode() != 200) throw new java.io.IOException("Download failed: HTTP " + r.statusCode());
+            long total = r.headers().firstValueAsLong("Content-Length").orElse(-1), got = 0, told = 0;
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            try (var in = r.body(); var out = Files.newOutputStream(zip)) {
+                byte[] b = new byte[1 << 16];
+                for (int n; (n = in.read(b)) > 0; ) {
+                    if (job.cancelled) throw new java.io.IOException("Cancelled");
+                    out.write(b, 0, n);
+                    digest.update(b, 0, n);
+                    if ((got += n) - told >= 50_000_000) job.addLog((told = got) / 1_000_000 + (total > 0 ? " of " + total / 1_000_000 : "") + " MB");
+                }
+            }
+            if (!java.util.HexFormat.of().formatHex(digest.digest()).equals(want)) throw new java.io.IOException("The download does not match its published checksum and was discarded");
+            job.addLog("Checksum verified. Unpacking");
+            deleteTree(fresh);
+            Files.createDirectories(fresh);
+            if (ToolLocator.WINDOWS) unzip(zip, fresh, job);
+            else {
+                // keeps the executable bits
+                Process p = Procs.stream(List.of("unzip", "-q", zip.toString(), "-d", fresh.toString()), dir, job::addLog, job::addLog);
+                job.process = p;
+                if (p.waitFor() != 0) throw new java.io.IOException("unzip failed; see the log");
+            }
+            if (!Files.isDirectory(fresh.resolve(name))) throw new java.io.IOException("Unexpected archive contents");
+            Path target = dir.resolve(name);
+            deleteTree(target);
+            Files.move(fresh.resolve(name), target);
+        } catch (java.io.IOException e) {
+            job.status = "failed";
+            job.error = e.getMessage() == null ? e.toString() : e.getMessage();
+        } finally {
+            Files.deleteIfExists(zip);
+            deleteTree(fresh);
+        }
+    }
+
+    private static void unzip(Path zip, Path to, ToolJob job) throws java.io.IOException {
+        Path root = to.toAbsolutePath().normalize();
+        try (var z = new java.util.zip.ZipFile(zip.toFile())) {
+            for (var it = z.entries(); it.hasMoreElements(); ) {
+                var e = it.nextElement();
+                Path p = root.resolve(e.getName()).normalize();
+                if (!p.startsWith(root)) throw new java.io.IOException("Unsafe path in the archive: " + e.getName());
+                if (job.cancelled) throw new java.io.IOException("Cancelled");
+                if (e.isDirectory()) {
+                    Files.createDirectories(p);
+                    continue;
+                }
+                Files.createDirectories(p.getParent());
+                try (var in = z.getInputStream(e)) {
+                    Files.copy(in, p, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    private static void deleteTree(Path p) throws java.io.IOException {
+        if (!Files.exists(p)) return;
+        List<Path> l;
+        try (var w = Files.walk(p)) {
+            l = w.sorted(java.util.Comparator.reverseOrder()).toList();
+        }
+        for (Path x : l) {
+            x.toFile().setWritable(true);
+            Files.delete(x);
+        }
+    }
+
+    /** pip install into a virtualenv of its own. */
+    private ToolJob installSemgrep() {
+        Path py = python().orElseThrow(() -> new IllegalStateException("Python not found — set the Python path in Settings"));
+        return installs.submit("install", "install semgrep", job -> {
+            Path dir = Files.createDirectories(ToolLocator.toolsDir().resolve("semgrep")), venv = dir.resolve(".venv");
+            for (List<String> cmd : List.of(List.of(py.toString(), "-m", "venv", venv.toString()),
+                    List.of(venv.resolve(ToolLocator.WINDOWS ? "Scripts/python.exe" : "bin/python").toString(), "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "semgrep"))) {
+                job.command = Procs.display(cmd);
+                job.addLog("$ " + job.command);
+                Process p = Procs.stream(cmd, dir, java.util.Map.of("PYTHONUTF8", "1"), job::addLog, job::addLog);
+                job.process = p;
+                if (p.waitFor() != 0) {
+                    job.status = "failed";
+                    job.error = Procs.display(cmd.subList(0, Math.min(4, cmd.size()))) + " … failed; see the log";
+                    return;
+                }
+            }
+            versions.clear();
+            job.addLog("Installed semgrep → " + semgrep().map(Path::toString).orElse("(not found)"));
         });
     }
 

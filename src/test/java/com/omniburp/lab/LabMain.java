@@ -4,6 +4,8 @@ import com.omniburp.OmniBurpCore;
 import com.omniburp.net.JdkHttpSender;
 import com.omniburp.settings.SettingsStore;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 /**
@@ -26,14 +28,25 @@ public final class LabMain {
         if (node != null) crawler.crawlNode(node.base());
         ProtocolLab protocols = new ProtocolLab();
         new ProtocolCrawler(core.repo, protocols).crawl();
+        BountyLab bounty = new BountyLab();
+        core.oobService = bounty.oob;
+        bounty.browse(core.repo);
+        // -Domniburp.fakeAi=<dir>: a scripted stand-in for the AI programs, to try the screens without an account
+        String fake = System.getProperty("omniburp.fakeAi");
+        if (fake != null) {
+            String cli = FakeCli.install(Files.createDirectories(Path.of(fake).toAbsolutePath())).toString();
+            core.settings.update(com.omniburp.util.Json.obj().put("claudePath", cli).put("codexPath", cli));
+        }
         String url = core.start(args.length > 0 ? Integer.parseInt(args[0]) : 17998);
         LabCrawler.labSummary(java, py, node).forEach(System.out::println);
         System.out.println("Protocols  " + protocols.base() + " (pages, upload, SOAP, GraphQL, postbacks), " + protocols.wsBase() + " (WebSocket)");
+        System.out.println("Bounty     " + bounty.base() + " (script bundle with source map, CORS, 403 bypass, hidden parameter, race, blind SSRF)");
         System.out.println("Dashboard  " + url);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             core.stop();
             java.close();
             protocols.close();
+            bounty.close();
             if (py != null) py.close();
             if (node != null) node.close();
         }));

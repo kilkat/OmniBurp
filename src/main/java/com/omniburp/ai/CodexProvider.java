@@ -10,16 +10,20 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /** OpenAI Codex ({@code codex exec}). */
 public final class CodexProvider implements AiProvider {
     public static final Set<String> PROGRAMS = Set.of("standard", "daybreak_blue", "daybreak_red");
+    private static final Pattern NO_ACCESS = Pattern.compile("(?i)Daybreak (isn't|is not) (available|enabled)|not supported when using Codex|requires a newer version of Codex|"
+            + "\\bmodel\\b.{0,80}(does not exist|not found|no access|not have access)|access program.{0,80}(not |unavailable|denied)");
+    private static final Pattern SAFEGUARD = Pattern.compile("(?i)cyber|flagged|usage polic");
     private static final List<String> EFFORTS = List.of("low", "medium", "high", "xhigh");
 
     @Override
@@ -36,41 +40,72 @@ public final class CodexProvider implements AiProvider {
         return AiProvider.envDir("CODEX_HOME", ".codex");
     }
 
-    /** What the signed-in account can use, from the model lists Codex keeps on disk; a short built-in list before the first run. */
+    /** What the signed-in account can use, from the model list Codex keeps on disk; a short built-in list before the first run. */
     @Override
     public List<Model> models() {
-        Map<String, Model> out = new LinkedHashMap<>();
-        for (Path f : AiProvider.glob(home(), "models_cache*.json")) {
-            JsonNode n;
+        // the CLI's own list; other clients keep theirs beside it, possibly for another account
+        List<Path> files = new ArrayList<>(AiProvider.glob(home(), "models_cache.json"));
+        if (files.isEmpty()) {
+            files.addAll(AiProvider.glob(home(), "models_cache*.json"));
+            files.sort(java.util.Comparator.comparingLong((Path f) -> -f.toFile().lastModified()));
+        }
+        for (Path f : files) {
             try {
-                n = Json.tryTree(Files.readString(f, StandardCharsets.UTF_8));
-            } catch (Exception e) {
-                continue;
-            }
-            if (n == null) continue;
-            for (JsonNode m : n.path("models")) {
-                String id = m.path("slug").asText();
-                if (id.isEmpty() || m.path("visibility").asText().equals("hide")) continue;
-                List<String> efforts = new ArrayList<>();
-                for (JsonNode l : m.path("supported_reasoning_levels")) {
-                    String e = l.isObject() ? l.path("effort").asText() : l.asText();
-                    // "ultra" and "persistent" are multi-agent / long-running modes, not suited to one bounded run
-                    if (!e.isEmpty() && !e.equals("ultra") && !e.equals("persistent")) efforts.add(e);
-                }
-                Set<String> programs = new LinkedHashSet<>();
-                if (out.containsKey(id)) programs.addAll(out.get(id).programs());
-                m.path("available_access_programs").path("cyber").forEach(p -> programs.add(p.asText()));
-                boolean daybreak = programs.stream().anyMatch(p -> p.startsWith("daybreak"));
-                out.put(id, new Model(id, m.path("display_name").asText(id), daybreak ? "Daybreak" : null, daybreak, efforts, List.copyOf(programs)));
+                List<Model> l = parseModels(Json.tryTree(Files.readString(f, StandardCharsets.UTF_8)));
+                if (!l.isEmpty()) return l;
+            } catch (java.io.IOException ignored) {
+                // being rewritten
             }
         }
-        if (out.isEmpty()) {
-            for (String id : List.of("gpt-6.3-astra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna")) out.put(id, new Model(id, id, null, false, EFFORTS, List.of()));
+        return Stream.of("gpt-6.3-astra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna").map(id -> new Model(id, id, null, false, EFFORTS, List.of())).toList();
+    }
+
+    /** Models in the provider's order; the ones that only run under a Daybreak program last. */
+    static List<Model> parseModels(JsonNode cache) {
+        List<Model> out = new ArrayList<>();
+        if (cache == null) return out;
+        for (JsonNode m : cache.path("models")) {
+            String id = m.path("slug").asText();
+            if (id.isEmpty() || m.path("visibility").asText().equals("hide")) continue;
+            List<String> efforts = new ArrayList<>();
+            for (JsonNode l : m.path("supported_reasoning_levels")) {
+                String e = l.isObject() ? l.path("effort").asText() : l.asText();
+                // "ultra" and "persistent" are multi-agent / long-running modes, not suited to one bounded run
+                if (!e.isEmpty() && !e.equals("ultra") && !e.equals("persistent")) efforts.add(e);
+            }
+            JsonNode access = m.path("available_access_programs");
+            boolean daybreak = access.path("daybreak_availability").asText("available").equals("available");
+            Set<String> programs = new LinkedHashSet<>();
+            access.path("cyber").forEach(p -> {
+                if (daybreak || !p.asText().startsWith("daybreak")) programs.add(p.asText());
+            });
+            boolean restricted = access.path("cyber").size() > 0 && !programs.contains("standard");
+            boolean blue = programs.stream().anyMatch(p -> p.startsWith("daybreak"));
+            out.add(new Model(id, m.path("display_name").asText(id), blue ? "Daybreak" : null, restricted, efforts, List.copyOf(programs)));
         }
-        out.putIfAbsent("gpt-daybreak-blue-latest", new Model("gpt-daybreak-blue-latest", "Daybreak Blue", "Daybreak", true, EFFORTS, List.of("daybreak_blue")));
-        List<Model> l = new ArrayList<>(out.values());
-        l.sort(java.util.Comparator.comparing((Model m) -> !m.id().contains("daybreak")));   // stable: Daybreak models first
-        return l;
+        out.sort(java.util.Comparator.comparing(Model::restricted));   // stable
+        return out;
+    }
+
+    @Override
+    public boolean accessDenied(String message) {
+        return !message.startsWith("Model metadata") && NO_ACCESS.matcher(message).find();
+    }
+
+    /** Drops the Daybreak program first, then the model. */
+    @Override
+    public List<Choice> fallbacks(Choice c) {
+        List<Choice> out = new ArrayList<>();
+        List<Model> all = models();
+        boolean restricted = all.stream().anyMatch(m -> m.id().equals(c.model()) && m.restricted()) || c.model().contains("daybreak");
+        if (c.program().startsWith("daybreak") && !restricted) out.add(new Choice(c.model(), "standard"));
+        all.stream().filter(m -> !m.restricted() && !m.id().equals(c.model())).limit(2).forEach(m -> out.add(new Choice(m.id(), "")));
+        return out;
+    }
+
+    @Override
+    public String safeguardHint(String message) {
+        return SAFEGUARD.matcher(message).find() ? "OpenAI's cyber safeguards stopped the model. Narrow the goal, choose another model, or request Daybreak (trusted cyber access) for your account." : null;
     }
 
     @Override
@@ -78,6 +113,7 @@ public final class CodexProvider implements AiProvider {
         String exe = AiProvider.exe("codex");
         List<Path> l = new ArrayList<>(AiProvider.glob(home(), "plugins", ".plugin-appserver", exe));
         l.addAll(AiProvider.glob(home(), "packages", "standalone", "*", exe));
+        l.addAll(AiProvider.glob(AiProvider.envDir("LOCALAPPDATA", ".local", "share"), "OpenAI", "Codex", "bin", "*", exe));
         for (String editor : List.of(".vscode", ".vscode-insiders", ".cursor", ".windsurf")) {
             l.addAll(AiProvider.glob(ToolLocator.home(), editor, "extensions", "openai.chatgpt-*", "bin", "*", exe));
         }

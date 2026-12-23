@@ -6,7 +6,8 @@
   const VENDOR = { claude: 'Anthropic', codex: 'OpenAI' };
   const PLAN_ICON = { done: '✓', in_progress: '●', pending: '○', skipped: '–' };
   let root = null, picker = null, poll = null, providers = [], settings = {}, inScope = 0;
-  const form = { provider: 'claude', model: {}, effort: {}, program: '', scope: 'scope' };
+  const form = { provider: 'claude', model: {}, custom: {}, effort: {}, program: '', scope: 'scope', mode: 'test' };
+  let units = null, watch = null, codeFolder = false;
   const runUi = {};   // per run: { seq, collapsed, open: Set of expanded tool calls }
 
   // ------------------------------------------------------------------ model form
@@ -19,10 +20,13 @@
   }
 
   function renderModel() {
-    const p = prov(), m = model(), cur = form.model[p.id] || '';
-    const cyber = p.models.filter((x) => x.cyber), other = p.models.filter((x) => !x.cyber);
-    const opts = (l) => l.map((x) => choice(x.id, x.label + (x.label === x.id ? '' : ' · ' + x.id), cur)).join('');
+    const p = prov();
+    if (!form.model[p.id] && !form.custom[p.id] && p.models.length) form.model[p.id] = p.models[0].id;
+    const m = model(), cur = form.model[p.id] || '';
+    const special = p.models.filter((x) => x.restricted), open = p.models.filter((x) => !x.restricted);
+    const opts = (l) => l.map((x) => choice(x.id, x.label + (x.label === x.id ? '' : ' · ' + x.id) + (x.note && !x.restricted ? ` (${x.note} ${OB.t('optional')})` : ''), cur)).join('');
     const programs = m && m.programs.length ? m.programs : ['standard', 'daybreak_blue', 'daybreak_red'];
+    if (m && m.programs.length && form.program && form.program !== 'standard' && !m.programs.includes(form.program)) form.program = '';
     const status = !p.installed ? `<span class="badge text-bg-danger">${OB.t('not installed')}</span> <a href="#/settings">${OB.t('Settings')}</a>`
       : p.signedIn === false ? `<span class="badge text-bg-warning">${OB.t('not signed in')}</span> ${OB.t('Run once in a terminal:')} <code>${OB.esc(p.signIn)}</code>`
         : `<span class="badge text-bg-success">${p.signedIn ? OB.t('ready') : OB.t('installed')}</span>`;
@@ -34,8 +38,8 @@
       <div class="row g-2">
         <div class="col-sm-8"><label class="form-label" for="ai-m">${OB.t('Model')}</label>
           <select class="form-select form-select-sm" id="ai-m">
-            ${cyber.length ? `<optgroup label="${p.id === 'claude' ? OB.t('CVP (Cyber Verification Program)') : OB.t('Daybreak (cyber access)')}">${opts(cyber)}</optgroup>` : ''}
-            ${other.length ? `<optgroup label="${OB.t('Other models')}">${opts(other)}</optgroup>` : ''}
+            ${open.length ? `<optgroup label="${OB.t('Any account')}">${opts(open)}</optgroup>` : ''}
+            ${special.length ? `<optgroup label="${p.id === 'claude' ? OB.t('Only with CVP (Cyber Verification Program)') : OB.t('Only with Daybreak access')}">${opts(special)}</optgroup>` : ''}
             <option value="" ${m ? '' : 'selected'}>${OB.t('Enter a model id…')}</option></select></div>
         <div class="col-sm-4"><label class="form-label" for="ai-e">${OB.t('Effort')}</label>
           <select class="form-select form-select-sm" id="ai-e">${choice('', OB.t('default'), form.effort[p.id])}${(m ? m.efforts : ['low', 'medium', 'high', 'xhigh']).map((e) => choice(e, e, form.effort[p.id])).join('')}</select></div>
@@ -44,8 +48,9 @@
           <select class="form-select form-select-sm" id="ai-p">${choice('', OB.t('account default'), form.program)}${programs.map((x) => choice(x, x, form.program)).join('')}</select></div>` : ''}
       </div>
       <div class="small text-body-secondary mt-2">${p.id === 'claude'
-        ? OB.t('CVP has no model ids of its own: once Anthropic has verified your organization, these models refuse less security work.')
-        : OB.t('With a ChatGPT sign-in, pick a GPT model here and the daybreak_blue program. gpt-daybreak-blue-latest needs an API key sign-in. OpenAI rejects runs the account has no access to.')}</div>`;
+        ? OB.t('CVP is not required to choose a model, but without it Anthropic may decline security work. A verified organization gets fewer refusals and the Mythos models.')
+        : OB.t('Daybreak is not required to choose a model, but without it OpenAI may decline code audits, payloads and tests. Choose a daybreak program only if OpenAI has approved you.')}
+        ${OB.t('If the account cannot use the choice, the run continues with a general model and says so.')}</div>`;
     OB.$(root, '#ai-notice').textContent = OB.t('Requests and responses of the targets are sent to {v} while the run is active.').replace('{v}', VENDOR[p.id]);
     updateRun();
   }
@@ -62,25 +67,60 @@
 
   function updateRun() {
     if (!root) return;
-    const n = form.scope === 'scope' ? inScope : picker.selected().length, p = prov();
+    const audit = form.mode === 'audit', again = OB.$(root, '#ai-again').checked, p = prov();
+    const left = units ? (again ? units.total : units.total - units.audited) : 0;
+    const n = audit ? Math.min(left, Math.max(1, Number(OB.$(root, '#ai-units').value) || 1)) : form.scope === 'scope' ? inScope : picker.selected().length;
     const b = OB.$(root, '#ai-run');
-    b.textContent = '▶ ' + OB.t('Start AI test on {t} endpoint(s)').replace('{t}', n);
+    b.textContent = '▶ ' + OB.t({ test: 'Start AI test on {t} endpoint(s)', audit: 'Audit {t} code unit(s)', advise: 'Recommend tests for {t} endpoint(s)' }[form.mode]).replace('{t}', n);
+    OB.$$(root, '[data-mode]').forEach((x) => { x.classList.toggle('on', x.dataset.mode === form.mode); x.setAttribute('aria-pressed', x.dataset.mode === form.mode); });
+    OB.$$(root, '[data-for]').forEach((x) => { x.hidden = !x.dataset.for.split(' ').includes(form.mode); });
+    const sends = form.mode === 'test' || (audit && OB.$(root, '#ai-verify').checked);
+    OB.$(root, '#ai-req').disabled = !sends;
+    OB.$(root, '#ai-source-row').hidden = !codeFolder;
+    if (units) OB.$(root, '#ai-units-n').innerHTML = OB.t('{a} of {b} code units audited').replace('{a}', OB.fmt(units.audited)).replace('{b}', OB.fmt(units.total)) + ` · <a href="#/code">${OB.t('Code audit')}</a>`;
     b.disabled = !n || !p.installed || p.signedIn === false || !form.model[p.id] || !OB.$(root, '#ai-auth').checked;
     OB.$(root, '#ai-picker').hidden = form.scope === 'scope';
     OB.$(root, '#ai-scope-n').textContent = OB.t('{n} endpoint(s) in scope').replace('{n}', inScope);
   }
 
-  async function run() {
-    const body = {
+  /** Settings that runs and the watcher share. */
+  function common() {
+    return {
       provider: form.provider, model: form.model[form.provider], effort: form.effort[form.provider] || '', program: form.program,
-      goal: OB.$(root, '#ai-goal').value, lang: OB.lang, authorized: OB.$(root, '#ai-auth').checked,
-      maxRequests: Number(OB.$(root, '#ai-req').value), maxMinutes: Number(OB.$(root, '#ai-min').value),
-      allowDestructive: OB.$(root, '#ai-destr').checked, allowExternal: OB.$(root, '#ai-ext').checked, redact: OB.$(root, '#ai-redact').checked,
+      goal: OB.$(root, '#ai-goal').value, lang: OB.lang, authorized: OB.$(root, '#ai-auth').checked, redact: OB.$(root, '#ai-redact').checked,
     };
-    if (form.scope !== 'scope') body.endpointIds = picker.selected();
+  }
+
+  function renderWatch() {
+    const w = watch || {};
+    OB.$(root, '#ai-watch').innerHTML = `
+      <div class="small text-body-secondary mb-2">${OB.t('While you browse, new code is audited and new endpoints get test recommendations. It sends nothing to the target, but code and traffic go to {v} and use your quota. It stops when Burp closes.').replace('{v}', VENDOR[form.provider])}</div>
+      ${w.on ? `<div class="d-flex gap-2 align-items-center flex-wrap"><span class="badge text-bg-success">${OB.t('on')}</span><span class="small">${OB.esc(w.model)} · ${[w.audit && OB.t('Code audit'), w.advise && OB.t('Recommended tests')].filter(Boolean).join(', ')} · ${OB.t('{a} of {b} runs this hour').replace('{a}', w.runsLastHour).replace('{b}', w.perHour)}</span>
+          <button class="btn btn-sm btn-outline-danger ms-auto" data-watch="0">${OB.t('Turn off')}</button></div>`
+        : `<div class="d-flex gap-3 align-items-center flex-wrap"><div class="form-check m-0"><input class="form-check-input" type="checkbox" id="aw-audit" checked><label class="form-check-label" for="aw-audit">${OB.t('Audit new code')}</label></div>
+          <div class="form-check m-0"><input class="form-check-input" type="checkbox" id="aw-advise" checked><label class="form-check-label" for="aw-advise">${OB.t('Recommend tests for new endpoints')}</label></div>
+          <div class="d-flex align-items-center gap-1"><label class="small" for="aw-hour">${OB.t('Runs per hour')}</label><input type="number" min="1" max="60" value="12" class="form-control form-control-sm" style="width:70px" id="aw-hour"></div>
+          <button class="btn btn-sm btn-outline-secondary ms-auto" data-watch="1">${OB.t('Turn on')}</button></div>`}
+      ${w.error ? `<div class="alert alert-warning small py-2 mt-2 mb-0">${OB.esc(w.error)}</div>` : ''}`;
+  }
+
+  async function toggleWatch(on) {
+    try {
+      watch = await OB.post('/api/ai/watcher', on ? { ...common(), on: true, audit: OB.$(root, '#aw-audit').checked, advise: OB.$(root, '#aw-advise').checked, perHour: Number(OB.$(root, '#aw-hour').value) } : { on: false });
+      renderWatch();
+    } catch (e) { OB.fail(e); }
+  }
+
+  async function run() {
+    const body = { ...common(), mode: form.mode, verify: OB.$(root, '#ai-verify').checked, again: OB.$(root, '#ai-again').checked, allowSource: codeFolder && OB.$(root, '#ai-source').checked,
+      maxUnits: Number(OB.$(root, '#ai-units').value),
+      maxRequests: Number(OB.$(root, '#ai-req').value), maxMinutes: Number(OB.$(root, '#ai-min').value),
+      allowDestructive: OB.$(root, '#ai-destr').checked, allowExternal: OB.$(root, '#ai-ext').checked,
+    };
+    if (form.scope !== 'scope' && form.mode !== 'audit') body.endpointIds = picker.selected();
     try {
       await OB.post('/api/ai/runs', body);
-      OB.toast(OB.t('AI test started'), 'info');
+      OB.toast(OB.t({ test: 'AI test started', audit: 'Code audit started', advise: 'Recommendation started' }[form.mode]), 'info');
       refresh();
     } catch (e) { OB.fail(e); }
   }
@@ -129,7 +169,7 @@
     if (args.set) parts.push(Object.entries(args.set).map(([k, v]) => `${k}=${v}`).join(' '));
     if (args.method || args.target) parts.push([args.method, args.target].filter(Boolean).join(' '));
     if (args.session) parts.push('session=' + args.session);
-    ['title', 'job_id', 'query', 'kind', 'value'].forEach((k) => { if (args[k]) parts.push(String(args[k])); });
+    ['title', 'job_id', 'query', 'kind', 'value', 'path', 'file_id', 'verdict', 'unit_id', 'issue_id', 'status'].forEach((k) => { if (args[k]) parts.push(String(args[k])); });
     return parts.join(' · ');
   }
 
@@ -146,7 +186,7 @@
     const ui = runUi[r.id];
     const el = OB.el(`<div class="card job-card ${ui.collapsed ? 'collapsed' : ''}" data-run="${r.id}">
       <div class="card-header d-flex align-items-center gap-2 flex-wrap"><span class="job-caret">▾</span><span data-p="head" class="d-contents"></span></div>
-      <div class="card-body p-2"><div data-p="note"></div><div data-p="plan"></div><div data-p="findings"></div><div data-p="summary"></div>
+      <div class="card-body p-2"><div data-p="note"></div><div data-p="plan"></div><div data-p="units"></div><div data-p="findings"></div><div data-p="advice"></div><div data-p="summary"></div>
         <div class="form-label mt-2">${OB.t('Timeline')}</div><div class="ai-timeline" data-p="events"></div></div></div>`);
     el.querySelector('.card-header').addEventListener('click', (ev) => {
       if (ev.target.closest('button')) return;
@@ -155,9 +195,10 @@
     });
     el.addEventListener('click', async (ev) => {
       const t = ev.target;
+      if (await OB.suggestionClick(ev, (id) => (ui.advice || []).find((s) => s.id === id))) return;
       const row = t.closest('tr[data-f]'), tool = t.closest('[data-ev]'), job = t.closest('[data-job-link]');
       if (row) {
-        try { OB.showFinding(await OB.api(`/api/ai/runs/${r.id}/findings/${row.dataset.f}`)); } catch (e) { OB.fail(e); }
+        try { OB.showFinding(await OB.api(`/api/ai/runs/${r.id}/findings/${row.dataset.f}`), `/api/ai/runs/${r.id}/findings/${row.dataset.f}/report`); } catch (e) { OB.fail(e); }
       } else if (tool) {
         const n = Number(tool.dataset.ev);
         if (ui.open.has(n)) ui.open.delete(n); else ui.open.add(n);
@@ -184,15 +225,23 @@
     const sev = {};
     r.findings.forEach((f) => { sev[f.severity] = (sev[f.severity] || 0) + 1; });
     const u = r.usage;
-    part(el, 'head', `<span class="fw-semibold">${OB.esc(r.providerName)} · ${OB.esc(r.model)}</span>${r.program ? `<span class="badge op-badge">${OB.esc(r.program)}</span>` : ''}
+    runUi[r.id].advice = r.suggestions;
+    part(el, 'head', `<span class="badge text-bg-secondary">${OB.t({ test: 'Test', audit: 'Code audit', advise: 'Recommendations' }[r.mode])}</span>${r.auto ? `<span class="badge op-badge">${OB.t('automatic')}</span>` : ''}<span class="fw-semibold">${OB.esc(r.providerName)} · ${OB.esc(r.model)}</span>${r.program ? `<span class="badge op-badge">${OB.esc(r.program)}</span>` : ''}${r.requestedModel ? `<span class="badge text-bg-warning" title="${OB.esc(r.requestedModel + (r.requestedProgram ? ' · ' + r.requestedProgram : ''))}">${OB.t('substitute model')}</span>` : ''}
       ${OB.jobBadge(r.status)} ${SEVS.filter((s) => sev[s]).map((s) => `<span class="sev-pill sev-${s}" title="${s}">${sev[s]}</span>`).join(' ')}
-      <span class="ms-auto small text-body-secondary">${OB.fmt(r.requests)}/${OB.fmt(r.maxRequests)} ${OB.t('req')} · ${OB.dur(r.startedAt, r.finishedAt)}${u ? ` · ${OB.fmt(u.inputTokens + u.outputTokens)} ${OB.t('tokens')}${u.costUsd ? ` · $${u.costUsd.toFixed(2)}` : ''}` : ''}</span>
+      <span class="ms-auto small text-body-secondary">${r.mode === 'advise' || (r.mode === 'audit' && !r.verify) ? '' : `${OB.fmt(r.requests)}/${OB.fmt(r.maxRequests)} ${OB.t('req')} · `}${OB.dur(r.startedAt, r.finishedAt)}${u ? ` · ${OB.fmt(u.inputTokens + u.outputTokens)} ${OB.t('tokens')}${u.costUsd ? ` · $${u.costUsd.toFixed(2)}` : ''}` : ''}</span>
       ${active ? `<button class="btn btn-sm btn-outline-danger" data-cancel="1">${OB.t('Stop')}</button>` : ''}`);
     part(el, 'note', (r.error ? `<div class="alert alert-danger py-2 small mb-2">${OB.esc(r.error)}</div>` : '')
       + (r.limitReached ? `<div class="alert alert-warning py-1 px-2 small mb-2">${r.limitReached === 'time' ? OB.t('Stopped at the time limit; findings so far are kept.') : OB.t('The request budget was used up.')}</div>` : '')
       + (r.goal ? `<div class="small text-body-secondary mb-2">${OB.esc(r.goal)}</div>` : ''));
     part(el, 'plan', r.plan.length ? `<div class="form-label">${OB.t('Plan')}</div><ul class="ai-plan">${r.plan.map((s) => `<li class="${OB.esc(s.status)}"><span>${PLAN_ICON[s.status] || '○'}</span>${OB.esc(s.title)}</li>`).join('')}</ul>` : '');
-    part(el, 'findings', r.findings.length ? `<div class="form-label mt-2">${OB.t('Findings')}</div><table class="table table-sm table-hover table-clickable" style="table-layout:fixed"><thead><tr>
+    part(el, 'units', r.mode !== 'audit' ? '' : `<div class="d-flex justify-content-between small"><span>${OB.t('{a} of {b} code units audited').replace('{a}', OB.fmt(r.unitsDone)).replace('{b}', OB.fmt(r.unitsTotal))}</span>
+        <a href="#/code">${OB.t('{n} saved vulnerability(ies)').replace('{n}', OB.fmt(r.issueIds.length))}</a></div>
+      <div class="progress my-1" style="height:6px"><div class="progress-bar" style="width:${r.unitsTotal ? 100 * r.unitsDone / r.unitsTotal : 0}%"></div></div>`);
+    part(el, 'advice', r.mode === 'advise' && r.status === 'done' && !r.suggestions.length ? `<div class="alert alert-warning py-2 small my-2">${OB.t('The model gave no recommendation. The summary below says why.')}</div>` : r.suggestions.length ? `<div class="form-label mt-2">${OB.t('Recommended tests')} (${r.suggestions.length})</div>${OB.suggestionsHtml(r.suggestions, (id) => {
+      const e = picker && picker.items().find((x) => x.id === id);
+      return e ? `${OB.esc(e.method)} ${OB.pathLabel(e)}` : '';
+    })}` : '');
+    part(el, 'findings', r.findings.length ? `<div class="d-flex mt-2 align-items-center"><div class="form-label m-0">${OB.t('Findings')}</div><a class="small ms-auto" href="${OB.withToken(`/api/ai/runs/${r.id}/report?download=1&lang=${OB.lang}`)}">${OB.t('Download report')}</a></div><table class="table table-sm table-hover table-clickable" style="table-layout:fixed"><thead><tr>
       <th style="width:78px">${OB.t('Severity')}</th><th>${OB.t('Finding')}</th><th style="width:36%">${OB.t('Endpoint')}</th></tr></thead><tbody>${r.findings.map((f) => `<tr data-f="${OB.esc(f.id)}"><td>${OB.sevBadge(f.severity)}</td>
         <td class="ellip" title="${OB.esc(f.title)}">${OB.esc(f.title)} <span class="conf">${OB.esc(f.confidence)}</span></td>
         <td class="ellip mono small" title="${OB.esc(f.url || '')}">${f.method ? OB.esc(f.method) + ' ' : ''}${OB.esc(f.url || '')}</td></tr>`).join('')}</tbody></table>` : '');
@@ -213,8 +262,16 @@
 
   async function refresh() {
     if (!root) return;
-    const list = await OB.api('/api/ai/runs');
+    const [list, w, v] = await Promise.all([OB.api('/api/ai/runs'), OB.api('/api/ai/watcher'), OB.api('/api/code/version')]);
     if (!root) return;
+    if (!watch || w.on !== watch.on || w.error !== watch.error || w.runsLastHour !== watch.runsLastHour) { watch = w; renderWatch(); }
+    if (!units || units.seen !== v.code + '|' + v.audits) {
+      const a = await OB.api('/api/code/audit');
+      if (!root) return;
+      units = { total: a.total, audited: a.audited, seen: v.code + '|' + v.audits };
+      codeFolder = !!v.folder;
+      updateRun();
+    }
     const box = OB.$(root, '#ai-runs');
     if (!list.length) { box.innerHTML = OB.empty(OB.t('Choose targets and a model, then start. The plan, every tool call and the proven findings appear here.')); return; }
     if (box.querySelector('.empty')) box.innerHTML = '';
@@ -261,12 +318,25 @@
     async mount(el, state) {
       root = el;
       form.scope = state.ids && state.ids.length ? 'pick' : form.scope;
+      form.mode = state.mode || (state.ids && state.ids.length ? 'test' : form.mode);
+      units = null; watch = null;
+      const modeTab = (k, title, sub) => `<button type="button" data-mode="${k}"><b>${OB.t(title)}</b><small>${OB.t(sub)}</small></button>`;
       const toggle = (id, label, on) => `<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="${id}" ${on ? 'checked' : ''}><label class="form-check-label" for="${id}">${OB.t(label)}</label></div>`;
       el.innerHTML = `
         <div class="ob-page-head"><div><h1>${OB.t('AI orchestrator')}</h1><div class="sub">${OB.t('The model reads the collected traffic, plans the test, picks checks and fuzz payloads per endpoint, and reports only what it proved.')}</div></div></div>
         <div class="row g-3">
           <div class="col-xl-5">
-            <div class="card mb-3"><div class="card-header"><span class="step">1</span>${OB.t('Targets')}</div><div class="card-body">
+            <div class="mode-tabs mb-3" role="group" aria-label="${OB.t('What should the AI do?')}">
+              ${modeTab('test', 'Test', 'Plan, choose tools, fuzz and prove vulnerabilities')}
+              ${modeTab('audit', 'Code audit', 'Read collected code unit by unit and save vulnerabilities')}
+              ${modeTab('advise', 'Recommend', 'Tactics and payloads per endpoint, sends nothing')}</div>
+            <div class="card mb-3" data-for="audit"><div class="card-header"><span class="step">1</span>${OB.t('Code')}</div><div class="card-body">
+              <div class="small mb-2" id="ai-units-n"></div>
+              <div class="row g-2 mb-2"><div class="col-6"><label class="form-label" for="ai-units">${OB.t('Units in this run')}</label><input type="number" min="1" max="2000" value="60" class="form-control form-control-sm" id="ai-units"></div></div>
+              ${toggle('ai-verify', 'Verify vulnerabilities with requests to the target', true)}
+              ${toggle('ai-again', 'Audit units again that already have a result', !!state.again)}
+              <div id="ai-source-row">${toggle('ai-source', 'Include the loaded source folder (it is sent to the AI provider)', false)}</div></div></div>
+            <div class="card mb-3" data-for="test advise"><div class="card-header"><span class="step">1</span>${OB.t('Targets')}</div><div class="card-body">
               <div class="form-check"><input class="form-check-input" type="radio" name="ai-scope" id="ai-s1" value="scope" ${form.scope === 'scope' ? 'checked' : ''}>
                 <label class="form-check-label" for="ai-s1">${OB.t("Everything collected in Burp's target scope")} <span class="text-body-secondary small" id="ai-scope-n"></span></label></div>
               <div class="form-check mb-2"><input class="form-check-input" type="radio" name="ai-scope" id="ai-s2" value="pick" ${form.scope === 'pick' ? 'checked' : ''}>
@@ -279,12 +349,13 @@
               <div class="row g-2 mb-2">
                 <div class="col-6"><label class="form-label" for="ai-req">${OB.t('Request budget')}</label><input type="number" min="1" class="form-control form-control-sm" id="ai-req"></div>
                 <div class="col-6"><label class="form-label" for="ai-min">${OB.t('Time limit (min)')}</label><input type="number" min="1" max="600" class="form-control form-control-sm" id="ai-min"></div></div>
-              ${toggle('ai-ext', 'Allow external tools (sqlmap, SSTImap, nuclei, ysoserial); their requests are not counted in the budget', true)}
-              ${toggle('ai-destr', 'Allow destructive requests (DELETE, removal, logout)', false)}
+              <div data-for="test">${toggle('ai-ext', 'Allow external tools (sqlmap, SSTImap, nuclei, ysoserial); their requests are not counted in the budget', true)}
+              ${toggle('ai-destr', 'Allow destructive requests (DELETE, removal, logout)', false)}</div>
               ${toggle('ai-redact', 'Mask cookies, tokens and passwords before they reach the model', true)}
               <div class="alert alert-secondary small my-2 py-2" id="ai-notice"></div>
               <div class="form-check"><input class="form-check-input" type="checkbox" id="ai-auth"><label class="form-check-label" for="ai-auth">${OB.t('I am authorized to test these targets')}</label></div>
             </div></div>
+            <div class="card mb-3"><div class="card-header">${OB.t('Automatic while browsing')}</div><div class="card-body" id="ai-watch"></div></div>
           </div>
           <div class="col-xl-7">
             <div class="card jobs-panel"><div class="card-header"><h2>${OB.t('AI runs')}</h2>
@@ -295,20 +366,23 @@
         <button class="btn btn-accent fab" id="ai-run" disabled>▶ ${OB.t('Run')}</button>`;
       picker = OB.picker(OB.$(el, '#ai-picker'), { preselect: state.ids || [], badges: (e) => (e.flags || []).filter((f) => ['idor-candidate', 'jwt', 'serialized'].includes(f)).map(OB.flagBadge).join(''), onChange: updateRun });
       const goal = OB.$(el, '#ai-goal');
-      goal.value = OB.store.get('ai.goal', '');
+      goal.value = state.goal || OB.store.get('ai.goal', '');
       goal.addEventListener('input', () => OB.store.set('ai.goal', goal.value));
       OB.$$(el, '[name="ai-scope"]').forEach((x) => x.addEventListener('change', () => { form.scope = x.value; updateRun(); }));
-      OB.$(el, '#ai-auth').addEventListener('change', updateRun);
+      ['#ai-auth', '#ai-verify', '#ai-again', '#ai-units'].forEach((s) => OB.$(el, s).addEventListener('change', updateRun));
+      OB.$(el, '.mode-tabs').addEventListener('click', (ev) => { const b = ev.target.closest('[data-mode]'); if (b) { form.mode = b.dataset.mode; updateRun(); } });
+      OB.$(el, '#ai-watch').addEventListener('click', (ev) => { const b = ev.target.closest('[data-watch]'); if (b) toggleWatch(b.dataset.watch === '1'); });
       const box = OB.$(el, '#ai-model');
       box.addEventListener('click', async (ev) => {
         const b = ev.target.closest('[data-prov]');
-        if (b) { form.provider = b.dataset.prov; renderModel(); }
+        if (b) { form.provider = b.dataset.prov; renderModel(); renderWatch(); }
         if (ev.target.closest('[data-refresh]')) { ev.preventDefault(); try { await loadProviders(true); } catch (e) { OB.fail(e); } }
       });
       box.addEventListener('change', (ev) => {
         const v = ev.target.value, p = form.provider;
         if (ev.target.id === 'ai-m') {
           form.model[p] = v;
+          form.custom[p] = !v;
           const m = model();
           if (m && !m.efforts.includes(form.effort[p])) form.effort[p] = m.efforts.includes('high') ? 'high' : '';
           // a model that only runs under one program gets it; one that does not offer the chosen program loses it

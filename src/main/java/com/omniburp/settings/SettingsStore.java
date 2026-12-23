@@ -11,6 +11,11 @@ public interface SettingsStore {
 
     void save(String value);
 
+    /** Folder for larger data such as audit results; null keeps such data in memory. */
+    default Path dataDir() {
+        return null;
+    }
+
     static SettingsStore memory() {
         return new SettingsStore() {
             private String v;
@@ -27,6 +32,11 @@ public interface SettingsStore {
 
     static SettingsStore file(Path p) {
         return new SettingsStore() {
+            @Override
+            public Path dataDir() {
+                return p.toAbsolutePath().getParent();
+            }
+
             public String load() {
                 try {
                     return Files.exists(p) ? Files.readString(p, StandardCharsets.UTF_8) : null;

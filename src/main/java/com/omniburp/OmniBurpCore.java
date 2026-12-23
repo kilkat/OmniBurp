@@ -1,10 +1,16 @@
 package com.omniburp;
 
 import com.omniburp.ai.AiOrchestrator;
+import com.omniburp.code.AuditStore;
+import com.omniburp.code.CodeBase;
+import com.omniburp.code.RouteProbe;
+import com.omniburp.code.Sast;
 import com.omniburp.collect.ApiRepository;
 import com.omniburp.fuzz.FuzzEngine;
 import com.omniburp.idor.IdorEngine;
 import com.omniburp.net.HttpSender;
+import com.omniburp.net.OobService;
+import com.omniburp.net.OobTracker;
 import com.omniburp.net.ProtocolSender;
 import com.omniburp.server.ApiServer;
 import com.omniburp.settings.AppSettings;
@@ -13,6 +19,11 @@ import com.omniburp.settings.SettingsStore;
 import com.omniburp.scan.ScanManager;
 import com.omniburp.scan.ScanServices;
 import com.omniburp.scan.checks.DeserializationCheck;
+import com.omniburp.scan.checks.RaceCheck;
+import com.omniburp.scan.checks.OobCheck;
+import com.omniburp.scan.checks.HiddenParamsCheck;
+import com.omniburp.scan.checks.CorsCheck;
+import com.omniburp.scan.checks.AccessBypassCheck;
 import com.omniburp.scan.checks.FrameworkCheck;
 import com.omniburp.scan.checks.IdorCheck;
 import com.omniburp.scan.checks.JwtCheck;
@@ -40,6 +51,11 @@ public class OmniBurpCore {
     public final IdorEngine idor;
     public final ScanManager scans;
     public final HttpSender sender;
+    public final CodeBase code;
+    public final RouteProbe probe;
+    public final Sast sast;
+    /** Conclusions of AI code audits, kept across sessions. */
+    public final AuditStore audits;
     public final AiOrchestrator ai;
     public final ApiServer server;
     /** "burp" inside Burp Suite, "dev" for the standalone DevServer. */
@@ -47,6 +63,9 @@ public class OmniBurpCore {
     private final Consumer<String> log;
     /** Re-reads Burp's proxy history into the repository; null outside Burp. */
     public volatile Runnable historyImport;
+    public final OobTracker oob;
+    /** Receives callbacks from targets; Burp Collaborator inside Burp Suite Professional. */
+    public volatile OobService oobService = OobService.NONE;
     /** Burp's current scope verdict for a URL (null = no scope defined); always null outside Burp. */
     public volatile Function<String, Boolean> scopeCheck = url -> null;
 
@@ -54,25 +73,36 @@ public class OmniBurpCore {
         this.mode = mode;
         this.log = log;
         this.settings = new AppSettings(store);
-        this.sender = new ProtocolSender(sender);
+        this.sender = new ProtocolSender(sender, settings::programHeaders, settings::rate);
         repo.setCaptureMode(() -> settings.get().captureMode);
         this.toolchain = new Toolchain(settings);
         this.proxyDetector = new BurpProxyDetector(burpOptions);
         this.fuzz = new FuzzEngine(repo, settings, toolchain, this.sender);
         this.idor = new IdorEngine(repo, this.sender);
+        this.code = new CodeBase(repo);
+        repo.setTap(code::observe);
+        this.oob = new OobTracker(() -> oobService);
         this.scans = new ScanManager(new ScanServices(repo, settings, toolchain, this.sender, idor));
         // Scanner checks, in display order. Add new checks here; the dashboard renders them generically.
         scans.register(new IdorCheck(idor));
         scans.register(new JwtCheck());
+        scans.register(new AccessBypassCheck());
+        scans.register(new CorsCheck());
         scans.register(new SqliCheck());
         scans.register(new SqlmapCheck(toolchain));
         scans.register(new SstiCheck());
         scans.register(new SstimapCheck(toolchain));
         scans.register(new PrototypePollutionCheck());
+        scans.register(new OobCheck(oob));
         scans.register(new DeserializationCheck());
         scans.register(new YsoserialCheck(toolchain));
+        scans.register(new RaceCheck());
+        scans.register(new HiddenParamsCheck(repo, code));
         scans.register(new FrameworkCheck());
         scans.register(new NucleiCheck(toolchain));
+        this.probe = new RouteProbe(repo, this.sender);
+        this.sast = new Sast(code, toolchain, settings);
+        this.audits = new AuditStore(store.dataDir() == null ? null : store.dataDir().resolve("audits"), log);
         this.ai = new AiOrchestrator(this);
         this.server = new ApiServer(this);
     }
@@ -106,6 +136,9 @@ public class OmniBurpCore {
     public void stop() {
         server.stop();
         ai.shutdown();
+        code.shutdown();
+        sast.shutdown();
+        oob.shutdown();
         fuzz.shutdown();
         idor.shutdown();
         scans.shutdown();

@@ -132,6 +132,8 @@ public class SstimapCheck implements ScanCheck {
             if (n.equals("cookie") || n.equals("content-type") || AuthDetector.isAuthHeader(n)) cmd.addAll(List.of("-H", h.name + ": " + h.value));
         }
         cmd.addAll(List.of("-H", ApiRepository.TOOL_HEADER + ": sstimap", "-l", String.valueOf(level)));
+        for (Header h : ctx.settings().programHeaders()) cmd.addAll(List.of("-H", h.name + ": " + h.value));
+        if (ctx.settings().rate() > 0) cmd.addAll(List.of("--delay", String.format(Locale.ROOT, "%.3f", 1.0 / ctx.settings().rate())));
         if (!engine.isEmpty()) cmd.addAll(List.of("-e", engine));
         String proxy = ctx.settings().proxyUrl();
         if (proxy != null) cmd.addAll(List.of("--proxy", proxy));

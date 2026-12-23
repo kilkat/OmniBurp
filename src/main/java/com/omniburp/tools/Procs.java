@@ -108,6 +108,15 @@ public final class Procs {
     }
 
     /** Starts a process and streams each stdout/stderr line to the consumers on daemon threads. */
+    /**
+     * Explains a launch that Windows refused because of an application control policy (Smart App Control, WDAC, AppLocker, group
+     * policy); null for any other message. Such a policy is the machine owner's decision, so nothing here tries another way in.
+     */
+    public static String blocked(String message) {
+        return message == null || !message.matches("(?s).*error=(4551|1260|4556)\\b.*") ? null
+                : "Windows application control on this computer blocked the program. Whoever manages the computer can allow it; OmniBurp does not work around the policy.";
+    }
+
     public static Process stream(List<String> cmd, Path cwd, Consumer<String> stdout, Consumer<String> stderr) throws Exception {
         return stream(cmd, cwd, java.util.Map.of(), stdout, stderr);
     }

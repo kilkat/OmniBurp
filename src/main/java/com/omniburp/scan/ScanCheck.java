@@ -24,6 +24,11 @@ public interface ScanCheck {
         return "built-in";
     }
 
+    /** Repeats actions on the target for real, so it is only run when the operator ticks it, never as part of a preset. */
+    default boolean optIn() {
+        return false;
+    }
+
     default List<OptionSpec> options() {
         return List.of();
     }

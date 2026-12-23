@@ -153,6 +153,20 @@ mark.fz { background: var(--ob-accent); color: #fff; padding: 0 2px; border-radi
 
 /* AI orchestrator */
 .d-contents { display: contents; }
+.suggestion { border: 1px solid var(--bs-border-color); border-radius: 6px; padding: 10px 12px; }
+.suggestion + .suggestion { margin-top: 8px; }
+.chip.payload { border: 0; color: inherit; max-width: 100%; text-align: left; overflow-wrap: anywhere; white-space: pre-wrap; }
+.chip.payload:hover, .chip.payload:focus-visible { background: var(--ob-accent-soft); }
+.code-view { font-family: var(--ob-mono); font-size: .76rem; border: 1px solid var(--bs-border-color); border-radius: 6px; padding: 6px 0; }
+.code-view > div { display: flex; gap: 12px; padding: 0 10px; }
+.code-view > div > span { flex: 0 0 46px; text-align: right; color: var(--bs-secondary-color); user-select: none; }
+.code-view code { flex: 1 1 auto; min-width: 0; color: inherit; font-size: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-view .hit { background: var(--ob-accent-soft); }
+.mode-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.mode-tabs button { border: 1px solid var(--bs-border-color); background: transparent; color: inherit; border-radius: 6px; padding: 8px 10px; text-align: left; font-size: .84rem; }
+.mode-tabs button small { display: block; color: var(--bs-secondary-color); font-size: .74rem; line-height: 1.35; margin-top: 2px; }
+.mode-tabs button.on { border-color: var(--ob-accent); box-shadow: inset 0 0 0 1px var(--ob-accent); }
+@media (max-width: 700px) { .mode-tabs { grid-template-columns: 1fr; } }
 .ai-plan { list-style: none; padding: 0; margin: 0 0 8px; font-size: .84rem; }
 .ai-plan li { display: flex; gap: 8px; padding: 2px 0; }
 .ai-plan li > span { width: 14px; text-align: center; color: var(--bs-secondary-color); }

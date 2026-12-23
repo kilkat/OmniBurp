@@ -22,8 +22,14 @@ import java.util.stream.Stream;
  * and the CLI gets no tools except OmniBurp's own MCP server.
  */
 public interface AiProvider {
-    /** {@code programs}: cyber access programs the model accepts (Codex), empty when not applicable. */
-    record Model(String id, String label, String note, boolean cyber, List<String> efforts, List<String> programs) {}
+    /**
+     * {@code restricted}: only accounts admitted to a special programme can run it. {@code programs}: cyber access programs this
+     * account may combine with the model (Codex), empty when not applicable.
+     */
+    record Model(String id, String label, String note, boolean restricted, List<String> efforts, List<String> programs) {}
+
+    /** What to run: a model and, for Codex, a cyber access program. */
+    record Choice(String model, String program) {}
 
     record Launch(String model, String effort, String program, String mcpUrl, Path workDir) {}
 
@@ -55,6 +61,15 @@ public interface AiProvider {
     Boolean signedIn(Path bin);
 
     String signInCommand();
+
+    /** Whether the provider said that this account cannot use the chosen model or program (rather than any other failure). */
+    boolean accessDenied(String message);
+
+    /** What to try next, best first, when the account cannot use {@code c}. Only choices that need no special access. */
+    List<Choice> fallbacks(Choice c);
+
+    /** Advice for a failure caused by the provider's own safeguards, or null. */
+    String safeguardHint(String message);
 
     /** The sign-in command as it can be pasted into a terminal: with the full path when the CLI is not on PATH. */
     default String signIn(Path bin) {
@@ -126,7 +141,7 @@ public interface AiProvider {
         }
         Optional<Path> onPath = ToolLocator.find(null, name);
         if (onPath.isPresent() && !onPath.get().toString().matches("(?i).*\\.(cmd|bat)$")) return onPath;
-        Optional<Path> best = bundled.stream().max(java.util.Comparator.comparingLong(AiProvider::version));
+        Optional<Path> best = bundled.stream().max(java.util.Comparator.comparingLong(AiProvider::version).thenComparingLong(p -> p.toFile().lastModified()));
         return best.isPresent() ? best : onPath;
     }
 

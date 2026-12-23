@@ -138,7 +138,7 @@
   };
 
   /** Finding details with its evidence, shared by scanner and AI results. */
-  OB.showFinding = function (f) {
+  OB.showFinding = function (f, reportPath) {
     const extra = f.extra ? Object.entries(f.extra).map(([k, v]) => `<dt>${OB.esc(k)}</dt><dd class="mono small">${OB.esc(v)}</dd>`).join('') : '';
     const body = OB.modal(`${f.severity.toUpperCase()} · ${f.title}`, `
       <dl class="kv mb-2">
@@ -152,12 +152,66 @@
       ${f.remediation ? `<div class="alert alert-secondary small mt-2 mb-2"><b>Remediation:</b> ${OB.esc(f.remediation).replace(/\n/g, '<br>')}</div>` : ''}
       ${f.endpointId ? `<div class="d-flex gap-2 mb-2"><button class="btn btn-sm btn-outline-secondary" id="sf-ep">Open endpoint</button>
         <button class="btn btn-sm btn-outline-secondary" id="sf-fuzz">Fuzz this endpoint</button></div>` : ''}
-      ${f.request || f.response ? OB.reqResp(f.request || '', f.response || '') : ''}`);
+      ${f.request || f.response ? OB.reqResp(f.request || '', f.response || '') : ''}
+      ${reportPath ? OB.reportButtons(reportPath) : ''}`);
     const close = () => bootstrap.Modal.getInstance(document.getElementById('ob-modal')).hide();
     const ep = body.querySelector('#sf-ep');
     if (ep) ep.addEventListener('click', () => { close(); OB.go('endpoints', { id: f.endpointId }); });
     const fz = body.querySelector('#sf-fuzz');
     if (fz) fz.addEventListener('click', () => { close(); OB.go('fuzzer', { ids: [f.endpointId] }); });
+  };
+
+  // ------------------------------------------------------------------ reports and recommendations
+
+  /** Copy / download of a report, ready to be submitted to a bug bounty programme. */
+  OB.reportButtons = (path) => `<div class="d-flex gap-2 mt-3 align-items-center"><button type="button" class="btn btn-sm btn-accent" data-report="${OB.esc(path)}">${OB.t('Copy report')}</button>
+      <a class="btn btn-sm btn-outline-secondary" href="${OB.esc(OB.withToken(path + '?download=1&lang=' + OB.lang))}">${OB.t('Download report')}</a>
+      <span class="small text-body-secondary">${OB.t('Credentials are masked. Check the report before you submit it.')}</span></div>`;
+  document.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-report]');
+    if (!b) return;
+    try { OB.copy(await OB.api(b.dataset.report + '?lang=' + OB.lang), OB.t('Report')); } catch (e) { OB.fail(e); }
+  });
+
+  const PRIORITY = { high: 'high', medium: 'medium', low: 'low' };
+  /** Recommended tests; each one starts with a click and sends nothing before that. {@code label(id)} names an endpoint. */
+  OB.suggestionsHtml = (list, label) => list.map((s) => {
+    const points = Object.keys(s.payloads || {}), n = points.reduce((a, k) => a + s.payloads[k].length, 0);
+    const line = (k, v) => (v ? `<dt>${OB.t(k)}</dt><dd>${OB.esc(v).replace(/\n/g, '<br>')}</dd>` : '');
+    return `<div class="suggestion" data-sg="${OB.esc(s.id)}"><div class="d-flex gap-2 align-items-center flex-wrap">${OB.sevBadge(PRIORITY[s.priority] || 'info')}<b>${OB.esc(s.title)}</b>
+        ${s.vulnClass ? `<span class="chip m-0">${OB.esc(s.vulnClass)}</span>` : ''}</div>
+      ${label ? `<div class="small mono text-body-secondary ellipsis">${label(s.endpointId)}</div>` : ''}
+      <dl class="kv my-1">${line('Why here', s.why)}${line('Tactic', s.tactic)}${line('Proof', s.expected)}${line('Impact', s.impact)}</dl>
+      ${points.map((k) => `<div class="small mb-1"><span class="mono text-body-secondary">${OB.esc(k)}</span> ${s.payloads[k].map((p) => `<button type="button" class="chip payload" data-copy="${OB.esc(p)}" title="${OB.t('Copy')}">${OB.esc(p)}</button>`).join('')}</div>`).join('')}
+      <div class="d-flex gap-2 mt-2 flex-wrap">
+        ${n ? `<button type="button" class="btn btn-sm btn-accent" data-sg-fuzz>${OB.t('Send {n} payload(s)').replace('{n}', n)}</button>` : ''}
+        ${(s.sets || []).length ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-sg-smart>${OB.t('Smart fuzz')}: ${OB.esc(s.sets.join(', '))}</button>` : ''}
+        ${(s.checks || []).length ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-sg-scan>${OB.t('Run checks')}: ${OB.esc(s.checks.join(', '))}</button>` : ''}
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-sg-ai>${OB.t('Let the AI test it')}</button></div></div>`;
+  }).join('');
+
+  /** Handles clicks inside {@link OB.suggestionsHtml}; returns false for clicks that are not its own. */
+  OB.suggestionClick = async function (ev, find) {
+    const t = ev.target, copy = t.closest('[data-copy]'), box = t.closest('[data-sg]');
+    if (copy) { OB.copy(copy.dataset.copy, OB.t('Payload')); return true; }
+    if (!box || !t.closest('button')) return false;
+    const s = find(box.dataset.sg);
+    if (!s) return true;
+    try {
+      if (t.closest('[data-sg-fuzz]')) {
+        await OB.post('/api/fuzz/jobs', { endpointIds: [s.endpointId], points: Object.keys(s.payloads), pointPayloads: s.payloads, encode: true, pathSyntax: true });
+        OB.go('fuzzer', { ids: [s.endpointId] });
+      } else if (t.closest('[data-sg-smart]')) {
+        await OB.post('/api/fuzz/jobs', { endpointIds: [s.endpointId], points: Object.keys(s.payloads || {}), payload: { type: 'SMART', sets: s.sets }, encode: true });
+        OB.go('fuzzer', { ids: [s.endpointId] });
+      } else if (t.closest('[data-sg-scan]')) {
+        await OB.post('/api/scan/jobs', { endpointIds: [s.endpointId], checks: s.checks, options: {} });
+        OB.go('scanner', { ids: [s.endpointId] });
+      } else if (t.closest('[data-sg-ai]')) {
+        OB.go('ai', { mode: 'test', ids: [s.endpointId], goal: [s.title, s.why, s.tactic, s.expected].filter(Boolean).join('\n') });
+      }
+    } catch (e) { OB.fail(e); }
+    return true;
   };
 
   /** Request/response side by side. */

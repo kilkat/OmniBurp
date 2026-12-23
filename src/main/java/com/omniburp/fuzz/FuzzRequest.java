@@ -16,6 +16,11 @@ public class FuzzRequest {
     public Map<String, List<String>> pointPayloads;
     /** Encode payloads for their location (URL, JSON, XML …) instead of inserting them verbatim. SMART always encodes. */
     public boolean encode;
+    /**
+     * Path payloads made of path syntax only ("stats/", "stats;a=b", "%73tats") are sent as written, which tests of access rules
+     * depend on. For payloads the operator sends; a model's own fuzzing stays inside its segment, so it cannot leave its targets.
+     */
+    public boolean pathSyntax;
     public Integer threads;
     public Integer rate;
 }

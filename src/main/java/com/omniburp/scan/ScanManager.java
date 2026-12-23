@@ -61,6 +61,7 @@ public class ScanManager {
             o.put("category", c.category());
             o.put("description", c.description());
             o.put("engine", c.engine());
+            o.put("optIn", c.optIn());
             String why;
             try {
                 why = c.unavailable();

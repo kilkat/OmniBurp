@@ -104,12 +104,14 @@ public class SqlmapCheck implements ScanCheck {
                 r.version = "HTTP/1.1";
                 r.removeHeader("Accept-Encoding");
                 r.setHeader(ApiRepository.TOOL_HEADER, "sqlmap");
+                for (var h : ctx.settings().programHeaders()) r.setHeader(h.name, h.value);
                 Path req = dir.resolve("request.txt");
                 Files.writeString(req, r.toRaw(), StandardCharsets.UTF_8);
                 List<String> cmd = new ArrayList<>(List.of(python.toString(), script.toString(), "-r", req.toString(), "--batch",
                         "--disable-coloring", "--level", level, "--risk", risk, "--technique", tech, "--output-dir", dir.resolve("out").toString(),
                         "--flush-session", "--answers", "follow=N"));
                 if ("https".equalsIgnoreCase(e.scheme)) cmd.add("--force-ssl");
+                if (ctx.settings().rate() > 0) cmd.addAll(List.of("--delay", String.format(java.util.Locale.ROOT, "%.3f", 1.0 / ctx.settings().rate())));
                 if (!dbms.isEmpty()) cmd.addAll(List.of("--dbms", dbms));
                 String proxy = ctx.settings().proxyUrl();
                 if (proxy != null) cmd.addAll(List.of("--proxy", proxy));

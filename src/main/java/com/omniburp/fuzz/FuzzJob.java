@@ -23,6 +23,7 @@ public class FuzzJob {
     public String host;
     public String path;
     public String mode;
+    transient boolean pathSyntax;
     /** "ffuf" or "native" (OmniBurp's own sender: WebSockets, smart payloads, or ffuf missing). */
     public String engine = "ffuf";
     /** The untouched request's response, when the engine measured one. */

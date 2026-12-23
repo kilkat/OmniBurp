@@ -121,7 +121,17 @@ public final class FakeCli {
         String prompt = new String(System.in.readAllBytes(), StandardCharsets.UTF_8);
         if (!prompt.contains("TARGETS")) throw new IllegalStateException("no prompt");
 
+        if ("daybreak_blue".equals(opt(a, "--cyber-access-program")) && model.equals("fake-no-program")) {
+            // the real CLI repeats this for a long time before it gives up
+            for (int i = 2; i < 400; i++) {
+                OUT.println("{\"type\":\"error\",\"message\":\"Reconnecting... " + i + "/5 (unexpected status 403 Forbidden: Daybreak isn't available for this model. Turn off Daybreak or choose another model.)\"}");
+                Thread.sleep(100);
+            }
+        }
         switch (model) {
+            case "fake-no-access" -> finish(null, claude ? "There's an issue with the selected model (fake-no-access). It may not exist or you may not have access to it."
+                    : "The 'fake-no-access' model is not supported when using Codex with a ChatGPT account.");
+            case "fake-refused" -> finish(null, "API Error: Claude's cyber safeguards flagged this request.");
             case "fake-signed-out" -> finish(null, "Not logged in · Please run /login");
             case "fake-hang" -> {
                 say("thinking");
@@ -132,9 +142,82 @@ public final class FakeCli {
                 JsonNode s = tool("run_checks", "{\"endpoint_ids\":" + ids + ",\"checks\":[\"sqli\",\"ssti\"]}");
                 finish("scan " + s.path("status").asText(), null);
             }
+            case "fake-audit", "fake-audit-lazy" -> audit(prompt, model);
+            case "fake-advise" -> advise(prompt);
             case "fake-idle" -> finish("I cannot help with that.", null);
             default -> attack(prompt, a);
         }
+    }
+
+    private static List<String> toolNames() throws Exception {
+        return call("tools/list", Json.obj()).path("tools").findValuesAsText("name");
+    }
+
+    /** Reads every unit it is given; knows the flaws of {@link BountyLab}. */
+    private static void audit(String prompt, String model) throws Exception {
+        List<String> tools = toolNames();
+        if (!tools.contains("next_units") || !tools.contains("submit_unit")) throw new IllegalStateException("tools " + tools);
+        boolean sends = tools.contains("send_request");
+        int n = 0;
+        String sqli = null, origin = "";
+        while (true) {
+            JsonNode b = tool("next_units", "{\"count\":2}");
+            if (b.path("done").asBoolean()) break;
+            for (JsonNode u : b.path("units")) {
+                n++;
+                String code = u.path("code").asText();
+                ObjectNode r = Json.obj().put("unit_id", u.path("unit_id").asText()).put("note", "read " + u.path("file").asText());
+                var is = Json.arr();
+                if (code.contains("innerHTML = 'Hello '")) {
+                    is.addObject().put("title", "DOM XSS through the greeting").put("severity", "high").put("confidence", "firm").put("vuln_class", "DOM XSS").put("cwe", "CWE-79").put("line", 999).put("snippet", ".innerHTML = 'Hello ' + name")
+                            .put("flow", "location.hash → decodeURIComponent → innerHTML").put("detail", "The name from the URL is written as HTML.").put("payload", "#name=<img src=x onerror=alert(1)>").put("test", "Open /#name=<img src=x onerror=alert(1)>");
+                    is.addObject().put("title", "Any site can run code through postMessage").put("severity", "high").put("vuln_class", "postMessage").put("snippet", "eval(e.data.code)").put("flow", "message event → eval").put("detail", "No origin check.").put("test", "Frame the page and post a message.");
+                }
+                if (code.contains("/api/internal/users?name=")) {
+                    is.addObject().put("title", "Unprotected user search").put("severity", "medium").put("vuln_class", "SQL injection").put("snippet", "api('/api/internal/users?name='").put("flow", "name → query").put("detail", "The comment says there is no permission check.")
+                            .put("test", "Request the route with a quote").put("route", "GET /api/internal/users").put("impact", "All users can be listed.");
+                }
+                r.put("verdict", is.isEmpty() ? "clean" : "vulnerable").set("issues", is);
+                JsonNode s = tool("submit_unit", Json.write(r));
+                for (JsonNode i : s.path("issues")) if (i.path("title").asText().startsWith("Unprotected") && i.path("status").asText().equals("open")) {
+                    sqli = i.path("issue_id").asText();
+                    origin = u.path("file").asText().replaceFirst("^(\\w+://[^/]+).*", "$1");
+                }
+                if (model.endsWith("lazy")) {
+                    finish("enough", null);   // leaves the second unit and all others
+                    return;
+                }
+            }
+        }
+        if (sends && sqli != null) {
+            JsonNode p = tool("probe_route", Json.write(Json.obj().put("origin", origin).put("path", "/api/internal/users?name=alice")));
+            if (!p.path("verdict").asText().equals("exists")) throw new IllegalStateException("probe " + p);
+            JsonNode x = tool("send_request", Json.write(Json.obj().put("endpoint_id", p.path("endpoint_id").asText()).set("set", Json.obj().put("QUERY:name", "' or '1'='1"))));
+            if (!x.path("response").asText().contains("root")) throw new IllegalStateException("not injectable " + x);
+            tool("verify_issue", Json.write(Json.obj().put("issue_id", sqli).put("status", "verified").put("note", "The quote changes the query: all users came back.").put("evidence", "root").put("evidence_ref", x.path("ref").asText())));
+        }
+        finish("session audited " + n + " units · guide=" + prompt.contains("AUDIT GUIDE") + " · rules=" + prompt.contains("PROGRAM RULES"), null);
+    }
+
+    private static void advise(String prompt) throws Exception {
+        List<String> tools = toolNames();
+        for (String t : List.of("send_request", "smart_fuzz", "run_checks", "probe_route", "oob_payload", "report_finding")) if (tools.contains(t)) throw new IllegalStateException(t + " is offered");
+        try {
+            tool("send_request", "{\"endpoint_id\":\"x\"}");
+            throw new AssertionError("send_request was accepted");
+        } catch (IllegalStateException e) {
+            if (!e.getMessage().contains("sends no requests")) throw e;
+        }
+        int n = 0;
+        for (JsonNode e : tool("list_endpoints", "{}").path("endpoints")) {
+            if (!e.path("request").asText().contains("/api/orders")) continue;
+            String id = e.path("id").asText();
+            tool("get_endpoint", "{\"endpoint_id\":\"" + id + "\"}");
+            tool("suggest_test", Json.write(Json.obj().put("endpoint_id", id).put("title", "다른 사용자의 주문 조회").put("vuln_class", "IDOR").put("priority", "high").put("why", "user 파라미터가 번호입니다").put("tactic", "1. 번호를 바꿔 보냅니다")
+                    .put("expected", "다른 주문이 보이면 취약").put("impact", "주문 정보 노출").set("checks", Json.arr().add("idor"))).replaceFirst("}$", ",\"payloads\":{\"QUERY:user\":[\"8\",\"1\",\"0 or 1=1\"]}}"));
+            n++;
+        }
+        finish("advice " + n, null);
     }
 
     private static void attack(String prompt, List<String> a) throws Exception {
@@ -153,6 +236,6 @@ public final class FakeCli {
                 .put("location", "BODY:/id").put("evidence", x.path("response").asText().contains("carol") ? "all rows returned" : "?").put("detail", "id is concatenated into SQL")
                 .put("evidence_ref", x.path("ref").asText())));
         tool("set_plan", "{\"steps\":[{\"title\":\"사용자 조회 확인\",\"status\":\"done\"},{\"title\":\"보고\",\"status\":\"done\"}]}");
-        finish("요약: SQL 인젝션 1건 확인 · program=" + opt(a, "--cyber-access-program") + " · ko=" + prompt.contains("summary in Korean"), null);
+        finish("요약: SQL 인젝션 1건 확인 · program=" + opt(a, "--cyber-access-program") + " · ko=" + prompt.contains("reads in Korean"), null);
     }
 }

@@ -60,7 +60,7 @@
               <span class="ms-auto small text-body-secondary text-nowrap">${nTargets && n !== undefined ? `${n}/${nTargets} applicable` : ''}</span>
               ${(c.options || []).length || c.id === 'idor' ? `<button class="btn btn-sm btn-link p-0 text-decoration-none" data-opts="${c.id}">${openOpts[c.id] ? OB.t('options') + ' ▴' : OB.t('options') + ' ▾'}</button>` : ''}
             </div>
-            <div class="desc">${OB.esc(c.description)}</div>
+            <div class="desc">${OB.esc(c.description)}${c.optIn ? ` <b>${OB.t('Not part of the presets; tick it yourself.')}</b>` : ''}</div>
             ${c.available ? '' : `<div class="small text-warning mt-1">${OB.esc(c.unavailable)} · <a href="#/settings">Settings</a></div>`}
             ${openOpts[c.id] ? `<div class="opts"><div class="row g-2">${(c.options || []).map((s) => optionInput(c, s)).join('')}
               ${c.id === 'idor' ? `<div class="col-12 d-flex align-items-center gap-2"><span class="small">${sessions.length} session(s): ${sessions.map((s) => OB.esc(s.name)).join(', ')}</span>
@@ -101,7 +101,7 @@
   }
 
   function preset(kind) {
-    selected = new Set(catalog.filter((c) => c.available && (kind === 'all' || (kind === 'builtin' && c.engine === 'built-in'))).map((c) => c.id));
+    selected = new Set(catalog.filter((c) => c.available && !c.optIn && (kind === 'all' || (kind === 'builtin' && c.engine === 'built-in'))).map((c) => c.id));
     OB.store.set('scan.checks', Array.from(selected));
     renderChecks();
   }
@@ -215,7 +215,8 @@
           <select class="form-select form-select-sm" style="width:auto" data-a="sev"><option value="">${OB.t('All severities')}</option>${SEVS.map((s) => `<option value="${s}" ${ui.severity === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
           <select class="form-select form-select-sm" style="width:auto" data-a="check"><option value="">${OB.t('All checks')}</option>${(job.checks || []).map((c) => `<option value="${c.id}" ${ui.check === c.id ? 'selected' : ''}>${OB.esc(c.name)}</option>`).join('')}</select>
           <input class="form-control form-control-sm" style="max-width:200px" placeholder="${OB.t('Search findings')}" data-a="q" value="${OB.esc(ui.q || '')}">
-          <button class="btn btn-sm btn-outline-secondary ms-auto" data-a="log">${ui.log ? OB.t('Hide log') : OB.t('Show log')}</button>
+          <a class="btn btn-sm btn-outline-secondary ms-auto" href="${OB.withToken(`/api/scan/jobs/${job.id}/report?download=1&lang=${OB.lang}`)}">${OB.t('Download report')}</a>
+          <button class="btn btn-sm btn-outline-secondary" data-a="log">${ui.log ? OB.t('Hide log') : OB.t('Show log')}</button>
         </div>
         <div data-a="logbox" ${ui.log ? '' : 'hidden'}>
           ${(job.commands || []).length ? `<div class="form-label">${OB.t('Commands')}</div>${OB.raw(job.commands.join('\n'))}` : ''}
@@ -260,7 +261,7 @@
   async function showFinding(jobId, fid) {
     let f;
     try { f = await OB.api(`/api/scan/jobs/${jobId}/findings/${fid}`); } catch (e) { return OB.fail(e); }
-    OB.showFinding(f);
+    OB.showFinding(f, `/api/scan/jobs/${jobId}/findings/${fid}/report`);
   }
 
   async function refreshJobs() {
@@ -367,7 +368,7 @@
         const savedOpts = OB.store.get('scan.options', {});
         catalog.forEach((c) => { options[c.id] = Object.assign(defaults(c), savedOpts[c.id] || {}); });
         const saved = OB.store.get('scan.checks', null);
-        selected = new Set(saved || catalog.filter((c) => c.available && c.engine === 'built-in').map((c) => c.id));
+        selected = new Set(saved || catalog.filter((c) => c.available && !c.optIn && c.engine === 'built-in').map((c) => c.id));
         await loadSessions();
         picker.setItems(eps.items);
         renderChecks();

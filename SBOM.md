@@ -31,6 +31,8 @@
 | 도구 | 확인 버전 | 라이선스 | 비고 |
 |---|---|---|---|
 | ffuf | 2.3.0 | MIT | 사용자 환경에 설치 |
+| CodeQL CLI | 최신 릴리스 | GitHub CodeQL Terms and Conditions | 사용자 환경에 설치 |
+| Semgrep | 최신 릴리스 | LGPL-2.1 (규칙: Semgrep Rules License) | 사용자 환경에 설치 |
 | nuclei | 3.11.1 | MIT | 사용자 환경에 설치, 템플릿은 별도(MIT) |
 | SSTImap | 1.x (git HEAD) | GPL-3.0 | 소스를 포함하거나 링크하지 않고 외부 프로세스로만 호출, 의존성은 도구 전용 venv |
 | sqlmap | 1.x (git HEAD) | GPL-2.0 | 외부 프로세스로만 호출 |
