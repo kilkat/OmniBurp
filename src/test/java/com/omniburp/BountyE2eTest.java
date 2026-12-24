@@ -234,7 +234,26 @@ class BountyE2eTest {
         assertEquals(1, r.path("findings").size(), "a proven issue is a finding of the run");
         JsonNode full = api("GET", "/api/code/issues/" + sqli.path("id").asText(), null);
         assertTrue(full.path("request").asText().contains("/api/internal/users") && full.path("response").asText().contains("root"));
-        assertFalse(full.toString().contains("alice-3f9d2c71"), "saved evidence holds no credentials");
+        assertFalse((full.path("request").asText() + full.path("response").asText() + Json.write(core.audits.issue(full.path("id").asText()))).contains("alice-3f9d2c71"), "saved evidence holds no credentials");
+        // the test is written out as packets with the session of the captured traffic
+        JsonNode packets = full.path("example").path("requests");
+        assertEquals(2, packets.size(), full.path("example").toPrettyString());
+        assertTrue(packets.get(1).path("raw").asText().startsWith("GET /api/internal/users?name='%20or%20'1'='1 HTTP/1.1\r\n"), packets.get(1).path("raw").asText());
+        assertTrue(packets.get(1).path("raw").asText().contains("alice-3f9d2c71") && packets.get(1).path("raw").asText().contains("X-Test: 1"), packets.get(1).path("raw").asText());
+        assertTrue(packets.get(1).path("curl").asText().startsWith("curl -i") && !packets.get(1).path("incomplete").asBoolean());
+        java.net.URI at = java.net.URI.create(lab.base());
+        String answer = new JdkHttpSender().send(new com.omniburp.net.HttpSender.Target(at.getHost(), at.getPort(), false), packets.get(1).path("raw").asText()).body;
+        assertTrue(answer.contains("root"), "the packet works as it is: " + answer);
+        JsonNode open = api("GET", "/api/code/issues/" + xss.path("id").asText(), null).path("example");
+        assertEquals("browser", open.path("kind").asText());
+        assertEquals(lab.base() + "/#name=<img src=x onerror=alert(1)>", open.path("url").asText());
+        assertFalse(full.path("repeater").asBoolean());
+        assertTrue(text("POST", "/api/code/issues/" + sqli.path("id").asText() + "/repeater", "{\"index\":1}", 409).contains("Repeater"));
+        List<String> sent = new ArrayList<>();
+        core.repeater = (host, port, tls, raw, tab) -> sent.add(host + ":" + port + " " + tls + " " + raw.lines().findFirst().orElse("") + " | " + tab);
+        api("POST", "/api/code/issues/" + sqli.path("id").asText() + "/repeater", "{\"index\":1}");
+        core.repeater = null;
+        assertEquals(List.of(at.getHost() + ":" + at.getPort() + " false GET /api/internal/users?name='%20or%20'1'='1 HTTP/1.1 | Unprotected user search 2"), sent);
         JsonNode code = api("GET", "/api/code/issues/" + xss.path("id").asText() + "/code", null);
         assertEquals(1, marked(code).size(), code.toString());
         assertTrue(marked(code).get(0).startsWith("6: "), marked(code).toString());
@@ -246,7 +265,9 @@ class BountyE2eTest {
         String md = text("GET", "/api/code/issues/" + sqli.path("id").asText() + "/report?lang=ko", null, 200);
         assertTrue(md.contains("## 재현 절차") && md.contains("curl -i") && md.contains("<secret-1>") && !md.contains("alice-3f9d2c71"), md);
         assertTrue(text("GET", "/api/ai/runs/" + r.path("id").asText() + "/report", null, 200).contains("## Unprotected user search"));
-        assertTrue(text("GET", "/api/code/report", null, 200).contains("DOM XSS"));
+        String all = text("GET", "/api/code/report?lang=ko", null, 200);
+        assertTrue(all.contains("DOM XSS") && all.contains("테스트 예시:") && all.contains("contentWindow.postMessage"), all);
+        assertFalse(all.contains("alice-3f9d2c71") || all.contains("http://TARGET"), all);
         assessmentReport(sqli.path("id").asText(), xss.path("id").asText());
 
         api("POST", "/api/code/issues/" + xss.path("id").asText(), "{\"status\":\"false-positive\"}");

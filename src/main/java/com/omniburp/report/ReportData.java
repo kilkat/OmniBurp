@@ -218,6 +218,9 @@ public final class ReportData {
         put(n, origin, "note", i.note);
         put(n, origin, "remediation", i.remediation);
         exchange(n, origin, i.request, i.response, null);
+        // what was proven shows the request that proved it instead
+        ObjectNode example = Text.blank(i.request) ? core.examples.masked(i, redactor) : null;
+        if (example != null) n.set("example", example);
         ObjectNode view = CodeView.issue(i.fileId == null ? null : core.code.file(i.fileId), List.of(), i, null);
         if (view != null) n.set("rows", view.path("rows"));
         else put(n, origin, "code", i.code);

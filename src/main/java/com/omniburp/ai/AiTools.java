@@ -267,7 +267,7 @@ final class AiTools {
     }
 
     int remaining(AiRun run) {
-        int left = run.maxRequests - used(run);
+        int left = run.requestsBefore + run.maxRequests - used(run);
         if (left <= 0) throw new IllegalStateException("The request budget (" + run.maxRequests + ") is used up. Report what you confirmed and finish.");
         return left;
     }

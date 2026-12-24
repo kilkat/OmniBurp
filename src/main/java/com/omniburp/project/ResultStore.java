@@ -90,7 +90,7 @@ public final class ResultStore<T> {
         }
         for (Entry<T> e : l) entries.put(e.id, e);
         for (Entry<T> e : l) {
-            if (List.of("done", "failed", "cancelled").contains(e.summary.path("status").asText())) continue;
+            if (List.of("done", "failed", "cancelled", "paused").contains(e.summary.path("status").asText())) continue;
             // the program ended while this was running
             T t = read(e);
             if (t == null) continue;
@@ -134,6 +134,23 @@ public final class ResultStore<T> {
     public synchronized void finish(T t) {
         Entry<T> e = entries.get(kind.id(t));
         if (e != null && e.live != null && !e.settled) settle(e);
+    }
+
+    /** Takes a finished result up again; it has to {@link #finish} once more. Null when there is none or it is not finished. */
+    public synchronized T reopen(String id) {
+        Entry<T> e = entries.get(id);
+        T t = e == null || !e.settled ? null : read(e);
+        if (t == null) return null;
+        e.live = t;
+        e.settled = false;
+        e.written = null;
+        changes++;
+        return t;
+    }
+
+    public synchronized boolean settled(String id) {
+        Entry<T> e = entries.get(id);
+        return e != null && e.settled;
     }
 
     private void settle(Entry<T> e) {
@@ -282,10 +299,10 @@ public final class ResultStore<T> {
         return true;
     }
 
-    /** Deletes everything that is finished. */
+    /** Deletes everything that is finished; what only waits to be continued stays. */
     public int clear() {
         int n = 0;
-        for (Entry<T> e : snapshot()) if (delete(e.id)) n++;
+        for (Entry<T> e : snapshot()) if (!(e.settled && e.summary.path("status").asText().equals("paused")) && delete(e.id)) n++;
         return n;
     }
 

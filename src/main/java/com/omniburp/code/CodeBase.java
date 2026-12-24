@@ -49,6 +49,7 @@ public final class CodeBase {
     private static final int MAX_FOLDER_FILES = 8000;
     private static final int MAX_FOLDER_FILE = 1024 * 1024;
     private static final int MAX_MAP_SOURCES = 3000;
+    private static final int MAX_PAGES = 40;
     private static final Pattern SKIP_DIR = Pattern.compile("(?i)\\.git|\\.svn|\\.hg|\\.idea|\\.vscode|\\.gradle|\\.next|\\.nuxt|node_modules|bower_components|vendor|venv|\\.venv|__pycache__|site-packages|build|dist|out|target|bin|obj|coverage|packages");
     private static final Pattern SECRET_FILE = Pattern.compile("(?i)\\.env.*|.*\\.(pem|key|p12|pfx|jks|keystore|kdbx|ovpn|ppk|crt|cer)|id_(rsa|dsa|ecdsa|ed25519).*|credentials.*|secrets?\\..*|\\.npmrc|\\.netrc|\\.pypirc|\\.git-credentials|\\.htpasswd");
     private static final Pattern INLINE = Pattern.compile("(?is)<script\\b([^>]*)>(.*?)</script\\s*>");
@@ -65,6 +66,8 @@ public final class CodeBase {
         public long ts;
         /** Results of static analysis engines, which take long to repeat. */
         public Map<String, List<CodeHit>> sast;
+        /** See {@link CodeFile#also}. */
+        public Set<String> also;
         public String text;
     }
 
@@ -123,6 +126,7 @@ public final class CodeBase {
                     if (s == null || s.text == null || s.source == null || s.name == null) throw new IOException("incomplete");
                     CodeFile c = add(s.name, s.source, s.origin, s.lang, s.text, s.inScope, s.ts);
                     if (c != null && s.sast != null) c.sast.putAll(s.sast);
+                    if (c != null && s.also != null) c.also.addAll(s.also);
                 } catch (IOException | RuntimeException e) {
                     log.accept("Saved code " + n + " could not be read: " + e.getMessage());
                 }
@@ -143,6 +147,7 @@ public final class CodeBase {
         s.inScope = f.inScope;
         s.ts = f.ts;
         s.sast = f.sast.isEmpty() ? null : f.sast;
+        s.also = f.also.isEmpty() ? null : f.also;
         s.text = f.text;
         try {
             saved.write(SUB + "/" + f.id + ".json", s);
@@ -269,7 +274,12 @@ public final class CodeBase {
             }
             // the same inline script on another page
             if (old == null && name.contains(" (inline script ")) {
-                for (CodeFile x : files.values()) if (x.size == text.length() && java.util.Objects.equals(x.origin, origin) && x.text.equals(text)) return null;
+                for (CodeFile x : files.values()) {
+                    if (x.size != text.length() || !java.util.Objects.equals(x.origin, origin) || !x.text.equals(text)) continue;
+                    // remembered per page template, for audits of a single page
+                    if (x.also.size() < MAX_PAGES && java.util.stream.Stream.concat(x.also.stream(), java.util.stream.Stream.of(x.name)).noneMatch(n -> same(CodeScope.address(n).substring(origin.length()), CodeScope.address(name).substring(origin.length()))) && x.also.add(name)) save(x);
+                    return null;
+                }
             }
         }
         CodeFile f = new CodeFile(id, name, source, origin, lang, text);

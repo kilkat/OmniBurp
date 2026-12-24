@@ -44,6 +44,9 @@ public interface AiProvider {
         void error(String s);
 
         void usage(ObjectNode u);
+
+        /** What the CLI says about the account's allowance; {@code resetsAt} is 0 when unknown. */
+        default void allowance(boolean usedUp, long resetsAt) {}
     }
 
     String TOKEN_ENV = "OMNIBURP_MCP_TOKEN";

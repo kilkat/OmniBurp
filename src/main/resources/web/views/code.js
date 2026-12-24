@@ -9,12 +9,36 @@
   const LEADS = { sast: 'Analyzer result', secret: 'Secret', sink: 'Dangerous use', message: 'postMessage', danger: 'Risky pattern', access: 'Access control', comment: 'Comment', host: 'Host' };
   const TABS = [['issues', 'Vulnerabilities'], ['units', 'Code units'], ['routes', 'Routes in code'], ['leads', 'Leads'], ['files', 'Files'], ['engine', 'Static analysis']];
   let root = null, poll = null, code = null, audit = null, sast = null, seen = '', tab = 'issues';
+  const picked = new Set();   // units chosen for an audit of their own
   const filter = { status: 'active', q: '', kind: '', unseen: true, verdict: '' };
 
   const short = (f) => OB.esc(String(f).replace(/^https?:\/\/[^/]+/, '').replace(/^[^→]*→\s*/, '') || f);
   const verdict = (v) => (v ? `<span class="badge text-bg-${VERDICT[v][0]}">${OB.t(VERDICT[v][1])}</span>` : `<span class="text-body-secondary small">${OB.t('not audited yet')}</span>`);
   const status = (s) => `<span class="badge text-bg-${STATUS_CLS[s] || 'secondary'}">${OB.t(STATUS[s] || s)}</span>`;
   const where = (id, line, col) => `data-code="${OB.esc(id)}:${line || 1}:${col || 1}"`;
+
+  // ------------------------------------------------------------------ test example
+
+  /** How to test an issue: packets that can be sent as they are, or what to open in a browser. */
+  function exampleHtml(x, repeater) {
+    if (!x) return '';
+    const copy = (k, t) => `<button type="button" class="btn btn-sm btn-outline-secondary py-0" data-x="${k}">${OB.t(t)}</button>`;
+    const many = x.requests.length > 1;
+    const steps = x.requests.map((r, n) => {
+      const name = r.label || (x.derived && many ? OB.t(n ? 'With the payload' : 'The captured request, to compare with') : OB.t(r.message !== undefined ? 'WebSocket message' : 'Request'));
+      return `<div class="example"><div class="d-flex gap-2 align-items-center flex-wrap mb-1"><b class="small">${many ? n + 1 + '. ' : ''}${OB.esc(name)}</b><span class="ms-auto d-flex gap-1 flex-wrap">
+          ${r.raw === undefined ? copy('message:' + n, 'Copy message') : (repeater ? copy('repeater:' + n, 'Send to Repeater') : '') + copy('raw:' + n, 'Copy request') + copy('curl:' + n, 'Copy as curl')}</span></div>
+        ${r.raw === undefined ? `<div class="small mono text-body-secondary">${OB.esc(r.url)}</div>${OB.raw(r.message)}` : OB.raw(r.raw)}
+        ${r.incomplete ? `<div class="small text-warning-emphasis">${OB.t('Replace TARGET and every <secret-…> with real values first; nothing captured supplies them.').replace(/</g, '&lt;')}</div>` : ''}</div>`;
+    }).join('');
+    return `<div class="border rounded p-2 mb-2"><div class="form-label">${OB.t('Test example')}</div>
+      ${x.requests.length ? `<div class="small text-body-secondary mb-2">${OB.t(repeater ? 'Send the packets in this order, for example from Burp Repeater. Cookies and headers come from the captured traffic. Nothing has been sent yet.' : 'Paste the packets into Burp Repeater and send them in this order, or run the curl command. Cookies and headers come from the captured traffic. Nothing has been sent yet.')}</div>` : ''}
+      ${x.derived ? `<div class="small text-body-secondary mb-2">${OB.t('Put together from the payload and the captured request; check the place of the payload. A new audit writes a complete example.')}</div>` : ''}
+      ${steps}
+      ${x.url ? `<div class="example"><div class="d-flex gap-2 align-items-center mb-1"><b class="small">${OB.t('Open this address in a browser that is signed in to the target')}</b><span class="ms-auto">${copy('url', 'Copy')}</span></div>${OB.raw(x.url)}</div>` : ''}
+      ${x.html ? `<div class="example"><div class="d-flex gap-2 align-items-center mb-1"><b class="small">${OB.t('Save as test.html, serve it from another address (python -m http.server) and open it in that browser')}</b><span class="ms-auto">${copy('html', 'Copy')}</span></div>${OB.raw(x.html)}</div>` : ''}
+      ${x.expected ? `<div class="small"><b>${OB.t('What to expect')}:</b> ${OB.esc(x.expected).replace(/\n/g, '<br>')}</div>` : ''}</div>`;
+  }
 
   // ------------------------------------------------------------------ issue
 
@@ -29,6 +53,7 @@
       ${i.status === 'open' ? `<div class="alert alert-secondary small py-2">${OB.t('Found by reading the code; no request has proven it yet.')}</div>` : ''}
       <div class="mb-3" data-cv></div>
       <dl class="kv mb-2">${row('Data flow', i.flow, true)}${row('Details', i.detail)}${row('Impact', i.impact)}${row('Payload', i.payload, true)}${row('How to verify', i.test)}${row('Route', i.route, true)}${row('Note', i.note)}${row('Remediation', i.remediation)}</dl>
+      ${exampleHtml(i.example, i.repeater)}
       ${i.request || i.response ? `<div class="mt-2">${OB.reqResp(i.request || '', i.response || '')}</div>` : ''}
       <div class="d-flex gap-2 mt-3 flex-wrap">
         ${i.fileId ? `<button class="btn btn-sm btn-outline-secondary" data-file="${OB.esc(i.fileId)}">${OB.t('All detections in this file')}</button>` : ''}
@@ -40,9 +65,13 @@
     const close = () => bootstrap.Modal.getInstance(document.getElementById('ob-modal')).hide();
     const load = () => root && reload();
     body.onclick = async (ev) => {
-      const c = ev.target.closest('[data-file]'), s = ev.target.closest('[data-status]'), g = ev.target.closest('[data-go]');
+      const c = ev.target.closest('[data-file]'), s = ev.target.closest('[data-status]'), g = ev.target.closest('[data-go]'), x = ev.target.closest('[data-x]');
       try {
-        if (c) { body.onclick = null; OB.showCode(c.dataset.file); }
+        if (x) {
+          const [k, n] = x.dataset.x.split(':'), q = i.example.requests[Number(n)];
+          if (k === 'repeater') { await OB.post(`/api/code/issues/${i.id}/repeater`, { index: Number(n) }); OB.toast(OB.t('Opened in Repeater'), 'success'); }
+          else OB.copy({ raw: q && q.raw, curl: q && q.curl, message: q && q.message, url: i.example.url, html: i.example.html }[k], OB.t({ raw: 'Request', curl: 'curl command', message: 'Message', url: 'Address', html: 'Page' }[k]));
+        } else if (c) { body.onclick = null; OB.showCode(c.dataset.file); }
         else if (g) { close(); OB.go('endpoints', { id: g.dataset.go }); }
         else if (s) { await OB.post('/api/code/issues/' + i.id, { status: s.dataset.status }); close(); load(); }
         else if (ev.target.closest('[data-delete]') && confirm(OB.t('Delete this saved vulnerability? This cannot be undone.'))) { await OB.api('/api/code/issues/' + i.id, { method: 'DELETE' }); close(); load(); }
@@ -52,7 +81,7 @@
 
   // ------------------------------------------------------------------ tabs
 
-  const table = (cols, rows) => `<table class="table table-sm table-hover table-clickable" style="table-layout:fixed"><thead><tr>${cols.map(([t, w]) => `<th${w ? ` style="width:${w}"` : ''}>${OB.t(t)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+  const table = (cols, rows) => `<table class="table table-sm table-hover table-clickable" style="table-layout:fixed"><thead><tr>${cols.map(([t, w]) => `<th${w ? ` style="width:${w}"` : ''}>${t[0] === '<' ? t : OB.t(t)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
   const has = (...v) => !filter.q || v.join(' ').toLowerCase().includes(filter.q);
 
   const VIEWS = {
@@ -68,17 +97,19 @@
     units() {
       const l = audit.units.filter((u) => (!filter.verdict || (filter.verdict === 'open' ? !u.verdict : u.verdict === filter.verdict)) && has(u.file, u.name, u.note));
       const sel = `<select class="form-select form-select-sm" style="width:auto" data-f="verdict" aria-label="${OB.t('Result')}">${[['', 'All'], ['open', 'not audited yet'], ...Object.entries(VERDICT).map(([k, v]) => [k, v[1]])].map(([k, t]) => `<option value="${k}" ${filter.verdict === k ? 'selected' : ''}>${OB.t(t)}</option>`).join('')}</select>`;
-      return [sel, l.length ? table([['Unit'], ['File', '32%'], ['Result', '120px'], ['Note', '28%']], l.slice(0, 500).map((u) => `<tr data-file="${OB.esc(u.fileId)}" data-unit="${OB.esc(u.id)}"><td class="ellip mono small" title="${OB.esc(u.name)}">${OB.esc(u.name)}</td>
+      const some = l.slice(0, 500), box = (attr, on) => `<input class="form-check-input" type="checkbox" ${attr} ${on ? 'checked' : ''} aria-label="${OB.t('Select')}">`;
+      const tools = picked.size ? `<button class="btn btn-sm btn-accent" data-audit-picked="1">${OB.t('Audit {n} selected unit(s)').replace('{n}', OB.fmt(picked.size))}</button><button class="btn btn-sm btn-link p-0" data-unpick="1">${OB.t('clear')}</button>` : `<span class="small text-body-secondary">${OB.t('Tick units to audit only those.')}</span>`;
+      return [sel + tools, l.length ? table([[box('data-pick-all="1"', some.every((u) => picked.has(u.id))), '34px'], ['Unit'], ['File', '32%'], ['Result', '120px'], ['Note', '26%']], some.map((u) => `<tr data-file="${OB.esc(u.fileId)}" data-unit="${OB.esc(u.id)}"><td>${box(`data-pick="${OB.esc(u.id)}"`, picked.has(u.id))}</td><td class="ellip mono small" title="${OB.esc(u.name)}">${OB.esc(u.name)}</td>
         <td class="ellip mono small" title="${OB.esc(u.file)}">${short(u.file)}:${u.line}</td><td>${verdict(u.verdict)}</td><td class="ellip small" title="${OB.esc(u.note || '')}">${OB.esc(u.note || '')}</td></tr>`).join('')) + more(l.length, 500) : OB.empty(OB.t('Nothing matches the filter.'))];
     },
     routes() {
       const l = code.routes.filter((r) => (!filter.unseen || !r.seen) && has(r.path, r.method, r.origin));
       return [`<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="cd-unseen" data-f="unseen" ${filter.unseen ? 'checked' : ''}><label class="form-check-label small" for="cd-unseen">${OB.t('Only routes that never appeared in traffic')}</label></div>`,
-        l.length ? table([['Method', '76px'], ['Path'], ['Parameters', '20%'], ['Code', '26%'], ['', '90px']], l.slice(0, 500).map((r) => {
+        l.length ? table([['Method', '76px'], ['Path'], ['Parameters', '20%'], ['Code', '26%'], ['', '150px']], l.slice(0, 500).map((r) => {
           const h = r.at[0], i = code.routes.indexOf(r);
           return `<tr ${h ? where(h.fileId, h.line, h.column) : ''}><td>${r.method ? OB.methodBadge(r.method) : '<span class="small text-body-secondary">?</span>'}</td><td class="ellip mono small" title="${OB.esc((r.origin || '') + r.path)}">${OB.esc(r.path)}</td>
             <td class="ellip mono small">${OB.esc((r.params || []).join(', '))}</td><td class="ellip mono small">${h ? short(h.file) + ':' + h.line : ''}</td>
-            <td class="text-end">${r.endpointId ? `<button class="btn btn-sm btn-link p-0" data-go="${OB.esc(r.endpointId)}">${OB.t('Open')}</button>` : r.origin ? `<button class="btn btn-sm btn-outline-secondary py-0" data-probe="${i}">${OB.t('Probe')}</button>` : ''}</td></tr>`;
+            <td class="text-end text-nowrap">${r.endpointId ? `<button class="btn btn-sm btn-link p-0" data-go="${OB.esc(r.endpointId)}">${OB.t('Open')}</button> <button class="btn btn-sm btn-outline-secondary py-0" data-audit-api="${OB.esc(r.endpointId)}" title="${OB.t('Audit the code of this API')}">${OB.t('Audit')}</button>` : r.origin ? `<button class="btn btn-sm btn-outline-secondary py-0" data-probe="${i}">${OB.t('Probe')}</button>` : ''}</td></tr>`;
         }).join('')) + more(l.length, 500) : OB.empty(OB.t('No route found in the collected code.'))];
     },
     leads() {
@@ -91,8 +122,8 @@
     },
     files() {
       const l = code.files.filter((f) => has(f.name, f.lang));
-      return [`<button class="btn btn-sm btn-outline-secondary" data-search="1">${OB.t('Search in code')}</button>`, l.length ? table([['File'], ['Language', '90px'], ['Size', '90px'], ['', '110px']], l.slice(0, 500).map((f) => `<tr data-file="${OB.esc(f.id)}"><td class="ellip mono small" title="${OB.esc(f.name)}">${OB.esc(f.name)}</td><td class="small">${OB.esc(f.lang)}</td>
-        <td class="small">${OB.fmt(Math.ceil(f.size / 1024))} KB</td><td>${f.library ? `<span class="badge text-bg-secondary">${OB.t('Library')}</span>` : ''}</td></tr>`).join('')) + more(l.length, 500) : OB.empty(OB.t('Nothing matches the filter.'))];
+      return [`<button class="btn btn-sm btn-outline-secondary" data-search="1">${OB.t('Search in code')}</button>`, l.length ? table([['File'], ['Language', '90px'], ['Size', '90px'], ['', '100px']], l.slice(0, 500).map((f) => `<tr data-file="${OB.esc(f.id)}"><td class="ellip mono small" title="${OB.esc(f.name)}">${OB.esc(f.name)}</td><td class="small">${OB.esc(f.lang)}</td>
+        <td class="small">${OB.fmt(Math.ceil(f.size / 1024))} KB</td><td class="text-end">${f.library ? `<span class="badge text-bg-secondary">${OB.t('Library')}</span>` : audit.units.some((u) => u.fileId === f.id) ? `<button class="btn btn-sm btn-outline-secondary py-0" data-audit-file="${OB.esc(f.id)}" title="${OB.t('Audit only this file')}">${OB.t('Audit')}</button>` : ''}</td></tr>`).join('')) + more(l.length, 500) : OB.empty(OB.t('Nothing matches the filter.'))];
     },
     engine() {
       const r = sast.run, names = { codeql: 'CodeQL', semgrep: 'Semgrep' };
@@ -134,6 +165,8 @@
     const [c, a, s] = await Promise.all([OB.api('/api/code'), OB.api('/api/code/audit'), OB.api('/api/code/sast')]);
     if (!root) return;
     code = c; audit = a; sast = s;
+    const known = new Set(a.units.map((u) => u.id));
+    picked.forEach((id) => { if (!known.has(id)) picked.delete(id); });
     render();
   }
 
@@ -185,12 +218,25 @@
     });
   }
 
+  /** Opens the audit form for a part of the code; again when all of it has a result. */
+  function auditOnly(scope) {
+    const l = scope.unitIds ? audit.units.filter((u) => scope.unitIds.includes(u.id)) : scope.fileIds ? audit.units.filter((u) => scope.fileIds.includes(u.fileId)) : [];
+    OB.go('ai', { mode: 'audit', scope, again: l.length > 0 && l.every((u) => u.verdict) });
+  }
+
   async function click(ev) {
     const on = (s) => ev.target.closest(s);
     let b;
     try {
       if ((b = on('[data-tab]'))) { tab = b.dataset.tab; OB.$(root, '#cd-list').scrollTop = 0; render(); }
       else if ((b = on('[data-probe]'))) await probe(code.routes[Number(b.dataset.probe)]);
+      else if ((b = on('[data-pick]'))) { if (b.checked) picked.add(b.dataset.pick); else picked.delete(b.dataset.pick); render(); }
+      else if ((b = on('[data-pick-all]'))) { OB.$$(root, '[data-pick]').forEach((x) => { if (b.checked) picked.add(x.dataset.pick); else picked.delete(x.dataset.pick); }); render(); }
+      else if (on('td') && on('td').querySelector('[data-pick]')) on('td').querySelector('[data-pick]').click();
+      else if (on('[data-unpick]')) { picked.clear(); render(); }
+      else if (on('[data-audit-picked]')) auditOnly({ unitIds: Array.from(picked) });
+      else if ((b = on('[data-audit-api]'))) auditOnly({ endpointIds: [b.dataset.auditApi] });
+      else if ((b = on('[data-audit-file]'))) auditOnly({ fileIds: [b.dataset.auditFile] });
       else if ((b = on('[data-go]'))) OB.go('endpoints', { id: b.dataset.go });
       else if ((b = on('[data-sast-stop]'))) { await OB.post('/api/code/sast/cancel'); reload(); }
       else if ((b = on('[data-sast]'))) { await OB.post('/api/code/sast', { engine: b.dataset.sast }); reload(); }

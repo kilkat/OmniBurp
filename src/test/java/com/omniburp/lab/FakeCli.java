@@ -143,6 +143,12 @@ public final class FakeCli {
                 finish("scan " + s.path("status").asText(), null);
             }
             case "fake-audit", "fake-audit-lazy" -> audit(prompt, model);
+            case "fake-limit", "fake-limit-late", "fake-limit-vague", "fake-credits" -> limited(prompt, model);
+            case "fake-limit-waiting" -> {
+                // reports the limit and stays, as an interactive session would
+                OUT.println("{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\",\"resetsAt\":" + (System.currentTimeMillis() / 1000 + 3600) + "}}");
+                Thread.sleep(120_000);
+            }
             case "fake-advise" -> advise(prompt);
             case "fake-confirm" -> confirm();
             case "fake-idle" -> finish("I cannot help with that.", null);
@@ -152,6 +158,27 @@ public final class FakeCli {
 
     private static List<String> toolNames() throws Exception {
         return call("tools/list", Json.obj()).path("tools").findValuesAsText("name");
+    }
+
+    /** Reaches its usage limit in the middle of the work; continued, it does the rest. */
+    private static void limited(String prompt, String model) throws Exception {
+        if (prompt.contains("PROGRESS SO FAR")) {
+            if (toolNames().contains("next_units")) audit(prompt, model);
+            else finish("continued · plan=" + prompt.contains("Plan: look around (done)") + " · note=" + prompt.contains("Your last note: found the search"), null);
+            return;
+        }
+        long at = System.currentTimeMillis() / 1000 + (model.equals("fake-limit-late") ? 3600 : 0);
+        if (toolNames().contains("next_units")) {
+            // two units in hand, one of them finished
+            JsonNode u = tool("next_units", "{\"count\":2}").path("units").get(0);
+            tool("submit_unit", Json.write(Json.obj().put("unit_id", u.path("unit_id").asText()).put("verdict", "clean").put("note", "before the limit")));
+        } else {
+            tool("set_plan", "{\"steps\":[{\"title\":\"look around\",\"status\":\"done\"},{\"title\":\"go on\",\"status\":\"pending\"}]}");
+            say("found the search");
+        }
+        if (model.equals("fake-credits")) finish(null, claude ? "Credit balance is too low" : "Your workspace is out of credits. Add credits to continue.");
+        if (claude && !model.endsWith("vague")) OUT.println("{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\",\"rateLimitType\":\"five_hour\",\"resetsAt\":" + at + "}}");
+        finish(null, claude ? "You've hit your session limit · resets 3pm" : "You\u2019ve hit your usage limit. Try again later.");
     }
 
     /** Reads every unit it is given; knows the flaws of {@link BountyLab}. */
@@ -171,12 +198,25 @@ public final class FakeCli {
                 var is = Json.arr();
                 if (code.contains("innerHTML = 'Hello '")) {
                     is.addObject().put("title", "DOM XSS through the greeting").put("severity", "high").put("confidence", "firm").put("vuln_class", "DOM XSS").put("cwe", "CWE-79").put("line", 999).put("snippet", ".innerHTML = 'Hello ' + name")
-                            .put("flow", "location.hash → decodeURIComponent → innerHTML").put("detail", "The name from the URL is written as HTML.").put("payload", "#name=<img src=x onerror=alert(1)>").put("test", "Open /#name=<img src=x onerror=alert(1)>");
-                    is.addObject().put("title", "Any site can run code through postMessage").put("severity", "high").put("vuln_class", "postMessage").put("snippet", "eval(e.data.code)").put("flow", "message event → eval").put("detail", "No origin check.").put("test", "Frame the page and post a message.");
+                            .put("flow", "location.hash → decodeURIComponent → innerHTML").put("detail", "The name from the URL is written as HTML.").put("payload", "#name=<img src=x onerror=alert(1)>").put("test", "Open /#name=<img src=x onerror=alert(1)>")
+                            .set("example", Json.obj().put("kind", "browser").put("url", "/#name=<img src=x onerror=alert(1)>").put("expected", "An alert appears; a safe page shows the text."));
+                    is.addObject().put("title", "Any site can run code through postMessage").put("severity", "high").put("vuln_class", "postMessage").put("snippet", "eval(e.data.code)").put("flow", "message event → eval").put("detail", "No origin check.").put("test", "Frame the page and post a message.")
+                            .set("example", Json.obj().put("kind", "browser").put("html", "<iframe src=\"http://TARGET/\" onload=\"this.contentWindow.postMessage({type:'run',code:'alert(document.domain)'},'*')\"></iframe>").put("expected", "The alert names the shop."));
                 }
                 if (code.contains("/api/internal/users?name=")) {
                     is.addObject().put("title", "Unprotected user search").put("severity", "medium").put("vuln_class", "SQL injection").put("snippet", "api('/api/internal/users?name='").put("flow", "name → query").put("detail", "The comment says there is no permission check.")
                             .put("test", "Request the route with a quote").put("route", "GET /api/internal/users").put("impact", "All users can be listed.");
+                    try {
+                        tool("submit_unit", Json.write(r.deepCopy().put("verdict", "vulnerable").set("issues", is)));
+                        throw new AssertionError("an issue without an example was accepted");
+                    } catch (IllegalStateException e) {
+                        if (!e.getMessage().contains("'example'")) throw e;
+                    }
+                    ObjectNode x = Json.obj().put("kind", "http").put("expected", "The second answer lists every user.");
+                    var rs = x.putArray("requests");
+                    rs.addObject().put("label", "normal search").put("method", "GET").put("path", "/api/internal/users?name=alice");
+                    rs.addObject().put("label", "with the payload").put("method", "GET").put("path", "/api/internal/users?name=' or '1'='1").set("headers", Json.obj().put("Cookie", "sid=<secret-1>").put("X-Test", "1"));
+                    ((ObjectNode) is.get(is.size() - 1)).set("example", x);
                 }
                 r.put("verdict", is.isEmpty() ? "clean" : "vulnerable").set("issues", is);
                 JsonNode s = tool("submit_unit", Json.write(r));

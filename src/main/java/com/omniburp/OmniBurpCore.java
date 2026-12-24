@@ -1,6 +1,7 @@
 package com.omniburp;
 
 import com.omniburp.ai.AiOrchestrator;
+import com.omniburp.ai.TestExamples;
 import com.omniburp.code.AuditStore;
 import com.omniburp.code.CodeBase;
 import com.omniburp.code.RouteProbe;
@@ -69,6 +70,15 @@ public class OmniBurpCore {
     public final OobTracker oob;
     /** Receives callbacks from targets; Burp Collaborator inside Burp Suite Professional. */
     public volatile OobService oobService = OobService.NONE;
+    /** Opens a request in a tab of Burp Repeater. */
+    public interface Repeater {
+        void open(String host, int port, boolean tls, String raw, String tab);
+    }
+
+    /** Null outside Burp. */
+    public volatile Repeater repeater;
+    /** Writes tests of code audit issues as packets. */
+    public final TestExamples examples = new TestExamples(this);
     /** Burp's current scope verdict for a URL (null = no scope defined); always null outside Burp. */
     public volatile Function<String, Boolean> scopeCheck = url -> null;
 

@@ -30,7 +30,11 @@ public class MontoyaHttpSender implements HttpSender, WsExchange.Connector {
     }
 
     private static HttpRequest request(Target target, String raw) {
-        HttpService svc = HttpService.httpService(target.host(), target.port(), target.secure());
+        return request(target.host(), target.port(), target.secure(), raw);
+    }
+
+    public static HttpRequest request(String host, int port, boolean tls, String raw) {
+        HttpService svc = HttpService.httpService(host, port, tls);
         // bytes, not a String: Burp maps characters to single bytes, which would break non-ASCII bodies and their Content-Length
         return HttpRequest.httpRequest(svc, ByteArray.byteArray(raw.getBytes(StandardCharsets.UTF_8)));
     }

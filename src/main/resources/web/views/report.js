@@ -134,7 +134,17 @@
     });
     if (many && e.list.length > shown.length && shown.length) b.push({ type: 'p', muted: true, text: T('Evidence is shown for {a} of {b} places.', { a: shown.length, b: e.list.length }) });
     if (f.state === 'code') text('How to verify', f.test);
+    if (opts.exchange && f.example) example(b, f.example);
     text('Remediation', f.remediation);
+  }
+
+  /** The test of a vulnerability that was only read in the code. */
+  function example(b, x) {
+    b.push({ type: 'h', level: 3, text: OB.t('Test example') });
+    x.requests.forEach((r, i) => b.push({ type: 'code', label: `${x.requests.length > 1 ? i + 1 + '. ' : ''}${r.label || OB.t(r.raw === undefined ? 'WebSocket message' : 'Request')}`, text: r.raw === undefined ? `${r.url}\n\n${r.message}` : r.raw }));
+    if (x.url) b.push({ type: 'code', label: OB.t('Open this address in a browser that is signed in to the target'), text: x.url });
+    if (x.html) b.push({ type: 'code', label: OB.t('Save as test.html, serve it from another address (python -m http.server) and open it in that browser'), text: x.html });
+    if (x.expected) b.push({ type: 'p', text: `${OB.t('What to expect')}: ${x.expected}`, formatted: true });
   }
 
   /** What was tested with which result, including what was not tested. */

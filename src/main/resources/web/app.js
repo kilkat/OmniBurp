@@ -121,7 +121,7 @@
   };
   OB.sevBadge = (s) => `<span class="badge sev-${OB.esc(s)}">${OB.esc(s)}</span>`;
   OB.jobBadge = function (s) {
-    const map = { queued: 'secondary', running: 'primary', done: 'success', failed: 'danger', cancelled: 'warning' };
+    const map = { queued: 'secondary', running: 'primary', done: 'success', failed: 'danger', cancelled: 'warning', paused: 'warning' };
     return `<span class="badge text-bg-${map[s] || 'secondary'}">${OB.esc(OB.t(s))}</span>${s === 'running' ? ' <span class="spinner-border spinner-border-sm align-middle"></span>' : ''}`;
   };
   OB.raw = (s, cls) => `<pre class="raw ${cls || ''}">${OB.esc(s || '')}</pre>`;

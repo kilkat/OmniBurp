@@ -76,6 +76,8 @@ public final class AuditStore {
         public String payload = "";
         /** How to check it against the running application. */
         public String test = "";
+        /** The test written out: {kind: http, browser or none, requests, url, html, expected}; null when an earlier version saved the issue. */
+        public ObjectNode example;
         public String impact = "";
         public String remediation = "";
         public String route = "";
@@ -306,7 +308,7 @@ public final class AuditStore {
         var is = o.putArray("issues");
         for (Issue i : issues()) {
             JsonNode n = Json.valueToTree(i);
-            ((ObjectNode) n).remove(List.of("request", "response", "view"));
+            ((ObjectNode) n).remove(List.of("request", "response", "view", "example"));
             is.add(n);
         }
         return o;

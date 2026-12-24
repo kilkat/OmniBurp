@@ -105,6 +105,16 @@ mark.fz { background: var(--ob-accent); color: #fff; padding: 0 2px; border-radi
 .picker-row .path { flex: 1 1 auto; min-width: 0; }
 .picker-row .host { color: var(--bs-secondary-color); font-size: .72rem; }
 .picker-row input { flex: 0 0 auto; }
+.alert .btn-outline-secondary { --bs-btn-color: currentColor; --bs-btn-border-color: currentColor; }
+.picker-row.file { background: var(--bs-tertiary-bg); }
+.picker-row.unit { padding-left: 28px; }
+.scope-list { max-height: 180px; overflow-y: auto; border: 1px solid var(--bs-border-color); border-radius: 6px; margin-top: 6px; }
+.scope-list button { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-bottom: 1px solid var(--bs-border-color-translucent); background: none; color: inherit; font-size: .8rem; text-align: left; }
+.scope-list button > :first-child { flex: 1 1 auto; min-width: 0; }
+.scope-list button:hover { background: var(--bs-secondary-bg); }
+.scope-list button:last-child { border-bottom: 0; }
+.example { margin-bottom: 10px; }
+.example pre.raw { max-height: 260px; }
 
 .detail-panel { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; }
 .fab { position: fixed; right: 26px; bottom: 24px; z-index: 1040; box-shadow: 0 6px 18px rgba(0,0,0,.35); padding: .65rem 1.3rem; font-weight: 600; font-size: .95rem; }

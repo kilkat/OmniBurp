@@ -66,6 +66,7 @@ public final class ReportWriter {
         String origin = url.replaceFirst("^(\\w+://[^/?#]+).*", "$1").replaceFirst("^ws", "http");
         StringBuilder sb = new StringBuilder("curl -i --path-as-is -X ").append(r.method).append(' ').append(quote(origin + r.target));
         for (Header h : r.headers) {
+            if (h.name.equalsIgnoreCase("Host") && !h.value.equalsIgnoreCase(origin.replaceFirst("^\\w+://", ""))) sb.append(" \\\n  -H ").append(quote("Host: " + h.value));
             if (h.name.matches("(?i)host|content-length|connection|accept-encoding|" + ApiRepository.TOOL_HEADER)) continue;
             sb.append(" \\\n  -H ").append(quote(h.name + ": " + h.value));
         }
@@ -105,6 +106,7 @@ public final class ReportWriter {
             sb.append(t("2. Compare the response with the evidence below.", "2. 응답을 아래 증거와 비교합니다.")).append("\n\n");
         } else {
             sb.append(t("_This was read in the code and has not been proven with a request._", "_코드에서 확인한 내용이며, 실제 요청으로 입증되지는 않았습니다._")).append("\n\n");
+            if (f.extra != null && f.extra.path("test_example").isObject()) example(sb, f.extra.path("test_example"));
         }
         if (!Text.blank(f.payload)) {
             sb.append(t("Payload:", "페이로드:")).append("\n\n");
@@ -126,16 +128,42 @@ public final class ReportWriter {
         return sb.toString();
     }
 
+    /** How to test what was only read in the code, see {@link TestExamples#masked}. */
+    private void example(StringBuilder sb, com.fasterxml.jackson.databind.JsonNode x) {
+        sb.append(t("Example of a test:", "테스트 예시:")).append("\n\n");
+        int n = 0;
+        for (var r : x.path("requests")) {
+            String label = r.path("label").asText("");
+            sb.append(++n).append(". ").append(label.isEmpty() ? r.has("message") ? t("Send this WebSocket message", "이 WebSocket 메시지를 보냅니다") : t("Send this request", "이 요청을 보냅니다") : label).append("\n\n");
+            if (r.has("message")) {
+                block(sb, "", r.path("url").asText() + "\n\n" + r.path("message").asText());
+                continue;
+            }
+            block(sb, "http", Text.truncate(r.path("raw").asText(), 8000));
+            block(sb, "sh", Text.truncate(r.path("curl").asText(), 8000));
+        }
+        if (x.hasNonNull("url")) {
+            sb.append(t("Open this address in a browser:", "브라우저에서 이 주소를 엽니다:")).append("\n\n");
+            block(sb, "", x.path("url").asText());
+        }
+        if (x.hasNonNull("html")) {
+            sb.append(t("Save this page, host it on another site and open it in the browser that is signed in:", "이 페이지를 저장해 다른 사이트에 올린 뒤, 로그인된 브라우저에서 엽니다:")).append("\n\n");
+            block(sb, "html", x.path("html").asText());
+        }
+        if (!x.path("expected").asText("").isBlank()) sb.append("**").append(t("What to expect", "판정 기준")).append(":** ").append(x.path("expected").asText().trim()).append("\n\n");
+    }
+
     private static void row(StringBuilder sb, String k, String v) {
         if (!Text.blank(v)) sb.append("- **").append(k).append(":** ").append(v).append('\n');
     }
 
-    /** A saved code audit issue. */
-    public String issue(AuditStore.Issue i, String url) {
+    /** A saved code audit issue; {@code example} is its test with credentials hidden, or null. */
+    public String issue(AuditStore.Issue i, String url, com.fasterxml.jackson.databind.node.ObjectNode example) {
         Finding f = Finding.of(i.severity, i.title).confidence(i.status.equals("verified") ? "firm" : i.confidence).at(i.route.isEmpty() ? i.file + ":" + i.line : i.route, i.payload)
                 .detail(i.detail + (i.flow.isEmpty() ? "" : "\n\n**" + t("Data flow", "데이터 흐름") + ":** " + i.flow) + (i.test.isEmpty() ? "" : "\n\n**" + t("How to check", "확인 방법") + ":** " + i.test) + (i.note.isEmpty() ? "" : "\n\n" + i.note))
                 .remediation(i.remediation).extra("impact", i.impact).extra("cwe", i.cwe).extra("code", i.code).extra("code_file", i.file);
         f.extra.put("code_line", i.line);
+        if (example != null) f.extra.set("test_example", example);
         f.url = url != null ? url : i.file;
         f.checkName = t("AI code audit", "AI 코드 오딧") + " · " + i.model;
         f.request = i.request;
