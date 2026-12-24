@@ -1,7 +1,10 @@
 package com.omniburp.ai;
 
 import com.omniburp.OmniBurpCore;
+import com.omniburp.code.AuditStore;
 import com.omniburp.model.Endpoint;
+import com.omniburp.scan.Finding;
+import com.omniburp.util.Text;
 
 import java.util.List;
 import java.util.TreeSet;
@@ -10,7 +13,8 @@ import java.util.TreeSet;
 final class AiPrompt {
     private AiPrompt() {}
 
-    static String build(AiRun r, List<Endpoint> targets, OmniBurpCore core) {
+    /** {@code unproven}: issues an interrupted audit saved and has not tried to prove. */
+    static String build(AiRun r, List<Endpoint> targets, OmniBurpCore core, int requests, List<AuditStore.Issue> unproven) {
         TreeSet<String> origins = new TreeSet<>();
         targets.forEach(e -> origins.add(e.origin));
         return """
@@ -18,7 +22,7 @@ final class AiPrompt {
 
                 TARGETS
                 %d captured endpoint(s) on: %s
-                %s
+                %s%s
 
                 HOW TO WORK
                 %s
@@ -36,12 +40,13 @@ final class AiPrompt {
                 %s Write everything the operator reads in %s.
                 """.formatted(task(r), targets.size(), origins.isEmpty() ? "(none; only source code)" : String.join(", ", origins),
                 r.endpointIds == null ? "They are everything captured inside the operator's target scope." : "The operator selected them individually; nothing else may be tested.",
+                scope(r) + (r.resumed ? progress(r, unproven) : ""),
                 switch (r.mode) {
                     case "audit" -> audit(r);
                     case "advise" -> ADVISE;
                     default -> test(r, core);
                 },
-                r.sends() ? limits(r) : "- This run sends nothing to the targets. Tools that would are not available.",
+                r.sends() ? limits(r, requests) : "- This run sends nothing to the targets. Tools that would are not available.",
                 r.redact ? "Credentials are shown as <secret-N> or shortened. Use a <secret-N> placeholder as if it were the value; it is replaced when the request is sent to the same host."
                         : "Captured credentials are real. Never repeat them in text or findings.",
                 r.rules == null || r.rules.isBlank() ? "" : "\nPROGRAM RULES (from the operator; they take precedence over everything above)\n" + r.rules.trim() + "\n",
@@ -66,10 +71,38 @@ final class AiPrompt {
         };
     }
 
-    private static String limits(AiRun r) {
+    private static String scope(AiRun r) {
+        if (r.scope == null) return "";
+        List<String> l = new java.util.ArrayList<>();
+        r.scope.path("names").forEach(n -> l.add("- " + Text.truncate(n.asText(), 300)));
+        int more = r.scope.path("count").asInt() - l.size();
+        if (more > 0) l.add("- and " + more + " more");
+        return "\n\nSCOPE OF THIS AUDIT\n" + (r.scope.path("kind").asText().equals("api") ? "The operator wants the code of these endpoints audited: what their responses consist of, and what calls or serves them. Judge above all what an attacker can do through them."
+                : "The operator selected this code; next_units returns nothing else.") + " Read other code only to follow a value or a call.\n" + String.join("\n", l);
+    }
+
+    /** What an earlier session of the same run left behind; the new one starts without any memory of it. */
+    private static String progress(AiRun r, List<AuditStore.Issue> unproven) {
+        StringBuilder sb = new StringBuilder("\n\nPROGRESS SO FAR\nThis run was interrupted and now continues; you do not remember the earlier part. Do not repeat it. Refs and jobs from then may no longer exist.\n");
+        if (r.mode.equals("audit")) {
+            sb.append("- ").append(r.unitsDone.get()).append(" unit(s) are done; next_units hands out the rest.\n");
+            if (r.sends() && !unproven.isEmpty()) {
+                sb.append("- Issues saved earlier in this run that nobody has tried to prove yet (list_issues shows them in full):\n");
+                for (AuditStore.Issue i : unproven.subList(0, Math.min(40, unproven.size()))) sb.append("  - ").append(i.id).append(" [").append(i.severity).append("] ").append(Text.truncate(i.title, 200)).append('\n');
+            }
+            return sb.toString().stripTrailing();
+        }
+        for (var s : r.plan()) sb.append("- Plan: ").append(Text.truncate(s.path("title").asText(), 200)).append(" (").append(s.path("status").asText()).append(")\n");
+        for (Finding f : r.findingsCopy()) sb.append("- Reported: [").append(f.severity).append("] ").append(Text.truncate(f.title, 200)).append(f.url == null ? "" : " · " + Text.truncate(f.url, 200)).append('\n');
+        for (Suggestion s : r.suggestionsCopy()) sb.append("- Recommended for ").append(s.endpointId).append(": ").append(Text.truncate(s.title, 200)).append('\n');
+        r.eventsCopy().stream().filter(e -> e.type.equals("text")).reduce((a, b) -> b).ifPresent(e -> sb.append("- Your last note: ").append(Text.truncate(e.text.replaceAll("\\s+", " "), 1500)).append('\n'));
+        return sb.toString().stripTrailing();
+    }
+
+    private static String limits(AiRun r, int requests) {
         return """
                 - Prove impact with the least data needed. Do not extract more than a few records, change other users' data, or degrade the service.
-                - Limits: %d requests, %d minutes. Destructive requests (DELETE, logout, removal) are %s. External tools are %s.""".formatted(r.maxRequests, r.maxMinutes,
+                - Limits: %d requests, %d minutes. Destructive requests (DELETE, logout, removal) are %s. External tools are %s.""".formatted(requests, r.maxMinutes,
                 r.allowDestructive ? "allowed when needed for proof" : "blocked", r.allowExternal ? "allowed" : "switched off");
     }
 
@@ -96,7 +129,7 @@ final class AiPrompt {
                    - Browser code: DOM XSS (innerHTML, document.write, jQuery html/append, v-html, dangerouslySetInnerHTML, eval, javascript: URLs), open redirects, message handlers without an origin check, prototype pollution through merges, tokens in storage or URLs, client-side checks of role, price or step that point to missing checks on the server, hidden or debug features, secrets and internal hosts, unsafe uploads, CSRF-prone calls, ids taken from the page (IDOR candidates).
                    - Server code: injection (SQL, NoSQL, command, template, LDAP, XPath), missing or wrong authorization, path traversal, SSRF, unsafe deserialization, XXE, weak cryptography or randomness, race conditions, mass assignment, unvalidated redirects, secrets.
                 3. When a unit depends on something outside it, look it up with search_code and read_code before you decide: where the value comes from, whether it is escaped on the way, who calls the function. Minified code is normal; follow it by position.
-                4. Call submit_unit for every unit. Report a flaw only with a path from attacker input to effect that you can write down, quote the vulnerable expression exactly, and say how to prove it. Use 'unclear' when the deciding part is not visible, 'clean' when there is nothing. An invented flaw costs the operator more than a missed one. Rate severity by real impact: a client-side check alone is info unless the server also lacks it.
+                4. Call submit_unit for every unit. Report a flaw only with a path from attacker input to effect that you can write down, quote the vulnerable expression exactly, and say how to prove it. The 'example' writes that test out for the operator, who sends it as it is: complete requests with the payload in its real place, encoded for that place, preceded by the harmless original to compare with; for flaws in the browser the URL to open or the page to host. Use 'unclear' when the deciding part is not visible, 'clean' when there is nothing. An invented flaw costs the operator more than a missed one. Rate severity by real impact: a client-side check alone is info unless the server also lacks it.
                 5. Repeat until next_units answers done. %s""".formatted(r.sends() ? """
 
                 6. Then prove what you found, most severe first: use the captured endpoint, or probe_route when traffic never showed the route, and send_request to test the server side. Call verify_issue with the result. Flaws that need a browser to run (DOM XSS, message handlers) cannot be proven with requests: leave them open and describe the exact URL or page to try in 'test'.""" : "This run does not send requests, so do not claim that anything was confirmed.");

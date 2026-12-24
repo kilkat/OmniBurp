@@ -403,6 +403,7 @@ public class ApiServer {
             return f;
         });
         post("/api/ai/runs/([^/]+)/cancel", c -> Json.obj().put("ok", core.ai.cancel(c.param(0))));
+        post("/api/ai/runs/([^/]+)/resume", c -> core.ai.view(core.ai.resume(c.param(0), c.json()), 0));
         post("/api/ai/clear", c -> Json.obj().put("ok", true).put("deleted", core.ai.store.clear()));
 
         get("/api/ai/suggestions", c -> core.ai.suggestions(c.q("endpointId")));
@@ -469,7 +470,16 @@ public class ApiServer {
         post("/api/code/sast/cancel", c -> Json.obj().put("ok", core.sast.cancel()));
         post("/api/code/sast/import", c -> Json.obj().put("results", core.sast.importSarif(c.json().path("sarif").asText())));
         get("/api/code/audit", c -> core.audits.view(core.code));
-        get("/api/code/issues/([^/]+)", c -> issue(c));
+        get("/api/code/issues/([^/]+)", c -> {
+            var i = issue(c);
+            ObjectNode o = (ObjectNode) Json.valueToTree(i);
+            o.set("example", core.examples.view(i));
+            return o.put("repeater", core.repeater != null);
+        });
+        post("/api/code/issues/([^/]+)/repeater", c -> {
+            core.examples.toRepeater(issue(c), c.json().path("index").asInt());
+            return Json.obj().put("ok", true);
+        });
         get("/api/code/issues/([^/]+)/code", c -> {
             var i = issue(c);
             var f = i.fileId == null ? null : core.code.file(i.fileId);
@@ -486,13 +496,14 @@ public class ApiServer {
         delete("/api/code/issues/([^/]+)", c -> Json.obj().put("ok", core.audits.delete(c.param(0))));
         get("/api/code/issues/([^/]+)/report", c -> {
             var i = issue(c);
-            return markdown(c, "omniburp-" + i.id, new com.omniburp.ai.ReportWriter(c.q("lang")).issue(i, issueUrl(i)));
+            return markdown(c, "omniburp-" + i.id, new com.omniburp.ai.ReportWriter(c.q("lang")).issue(i, issueUrl(i), core.examples.masked(i, new com.omniburp.ai.Redactor(true))));
         });
         get("/api/code/report", c -> {
             var w = new com.omniburp.ai.ReportWriter(c.q("lang"));
             return markdown(c, "omniburp-code-audit", w.all("ko".equals(c.q("lang")) ? "코드 오딧 결과" : "Code audit", "",
-                    core.audits.issues().stream().filter(i -> i.status.equals("open") || i.status.equals("verified")).map(i -> w.issue(i, issueUrl(i))).toList()));
+                    core.audits.issues().stream().filter(i -> i.status.equals("open") || i.status.equals("verified")).map(i -> w.issue(i, issueUrl(i), core.examples.masked(i, new com.omniburp.ai.Redactor(true)))).toList()));
         });
+        post("/api/code/scope", c -> core.ai.preview(c.json()));
         post("/api/code/audit/clear", c -> {
             core.audits.clear(c.json().path("site").asText(""));
             return Json.obj().put("ok", true);

@@ -27,6 +27,8 @@ public final class CodeFile {
     public int lines;
     public long ts;
     public Boolean inScope;
+    /** Names under which the same inline script appeared on other pages. */
+    public java.util.Set<String> also = new java.util.concurrent.ConcurrentSkipListSet<>();
 
     @JsonIgnore
     final transient String text;

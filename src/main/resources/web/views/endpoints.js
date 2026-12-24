@@ -89,6 +89,7 @@
           <button class="btn btn-sm btn-accent" data-act="scanner">${OB.t('Scan')}</button>
           <button class="btn btn-sm btn-outline-secondary" data-act="fuzzer">${OB.t('Fuzz')}</button>
           <button class="btn btn-sm btn-outline-secondary" data-act="ai">${OB.t('AI test')}</button>
+          <button class="btn btn-sm btn-outline-secondary" data-act="audit" title="${OB.t('Audit the code of this API')}">${OB.t('Audit code')}</button>
           ${(e.flags || []).includes('jwt') ? '<button class="btn btn-sm btn-outline-secondary" data-act="jwt">JWT</button>' : ''}
           <button class="btn btn-sm btn-outline-secondary" data-act="flow">${OB.t('Flow')}</button>
           <a class="btn btn-sm btn-outline-secondary" target="_blank" href="${OB.withToken('/api/openapi.yaml?download=1&ids=' + e.id)}">OpenAPI</a></div>
@@ -134,6 +135,7 @@
       const view = act.dataset.act;
       if (view === 'flow') OB.go('flow', { endpointId: e.id, host: e.host });
       else if (view === 'jwt') OB.go('jwt', { endpointId: e.id });
+      else if (view === 'audit') OB.go('ai', { mode: 'audit', scope: { endpointIds: [e.id] } });
       else OB.go(view, { ids: [e.id] });
     });
     if (scroll) {

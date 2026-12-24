@@ -38,6 +38,8 @@ public class AiRun {
     public String mode = "test";
     /** Audits only: whether the model may prove what it read with requests. */
     public boolean verify = true;
+    /** Audits only: what the operator limited the audit to, {kind: api or code, names, count}; null means all captured code. */
+    public ObjectNode scope;
     /** Audits only: units to go through in this run. */
     public int unitsTotal;
     /** Started by the watcher instead of the operator. */
@@ -45,15 +47,34 @@ public class AiRun {
     /** Whether the operator's local source folder may be read. */
     public boolean allowSource;
     public String lang = "en";
-    public String status = "queued";   // queued, running, done, failed, cancelled
+    /** queued, running, done, failed, cancelled, or paused: the provider's limit was reached and the run can go on later. */
+    public String status = "queued";
+    /** Paused only: "usage", "credits" or "busy", see {@link UsageLimit}; what the provider said; and when the limit ends, 0 if unknown. */
+    public String pausedBy;
+    public String pauseNote;
+    public long resetsAt;
+    /** Whether a paused run goes on by itself when the limit is over. */
+    public boolean autoResume = true;
+    /** Pauses in a row without any progress between them. */
+    public int fruitless;
     /** Why the run ended early: "time" or "requests". */
     public String limitReached;
     public String error;
     public long createdAt = System.currentTimeMillis();
     public long startedAt;
     public long finishedAt;
+    /** Start of the current stretch of work, 0 while there is none. */
+    public long resumedAt;
+    /** Time worked in finished stretches; waiting for a limit does not count. */
+    public long activeMs;
+    /** The part of it that counts towards {@link #maxMinutes}: the operator continuing a run grants its limits anew. */
+    public long spentMs;
     public int maxRequests;
     public int maxMinutes;
+    /** Requests from before the limits were granted anew. */
+    public int requestsBefore;
+    /** Audits only: units that already had a result were included. */
+    public boolean again;
     public boolean allowDestructive;
     public boolean allowExternal;
     public boolean redact;
@@ -116,13 +137,44 @@ public class AiRun {
         public String job;
     }
 
+    /** Nothing is being done for it at the moment. */
     public boolean finished() {
-        return status.equals("done") || status.equals("failed") || status.equals("cancelled");
+        return !status.equals("queued") && !status.equals("running");
+    }
+
+    static String key(com.omniburp.code.CodeUnits.Unit u) {
+        return Text.nz(u.origin()) + "\n" + u.id();
+    }
+
+    /** Keys of the units an audit has not finished, those the model was working on first. */
+    List<String> unitsLeft() {
+        synchronized (units) {
+            if (units.isEmpty() && unitsOut.isEmpty()) return left;
+            List<String> l = new ArrayList<>();
+            for (var u : List.copyOf(unitsOut.values())) l.add(key(u));
+            for (var u : units) l.add(key(u));
+            return l;
+        }
+    }
+
+    private boolean resumable(int unitsLeft) {
+        return switch (status) {
+            case "paused" -> true;
+            case "failed", "cancelled" -> !mode.equals("audit") || unitsLeft > 0;
+            case "done" -> mode.equals("audit") ? unitsLeft > 0 : limitReached != null;
+            default -> false;
+        };
     }
 
     /** Units still to be handed out; also the lock for the unit fields. */
     @JsonIgnore
     final transient java.util.ArrayDeque<com.omniburp.code.CodeUnits.Unit> units = new java.util.ArrayDeque<>();
+    /** The same for a run that was read from disk, see {@link #key}. */
+    @JsonIgnore
+    transient List<String> left = List.of();
+    /** Set while the first session after an interruption has not started: it is told what was done before. */
+    @JsonIgnore
+    transient volatile boolean resumed;
     /** Units the model has but has not submitted. */
     @JsonIgnore
     final transient Map<String, com.omniburp.code.CodeUnits.Unit> unitsOut = Collections.synchronizedMap(new LinkedHashMap<>());
@@ -198,6 +250,10 @@ public class AiRun {
         plan = steps;
     }
 
+    synchronized JsonNode plan() {
+        return plan;
+    }
+
     /** Adds a finding, or replaces an earlier report of the same issue. */
     synchronized Finding report(Finding f) {
         for (int i = 0; i < findings.size(); i++) {
@@ -232,8 +288,14 @@ public class AiRun {
         l.forEach(n -> to.accept(n.asText()));
     }
 
-    private synchronized ObjectNode save(int requests) {
-        ObjectNode o = view(0);
+    private ObjectNode save(int requests) {
+        List<String> open = mode.equals("audit") ? unitsLeft() : List.of();
+        ObjectNode o = save(requests, view(0));
+        if (!open.isEmpty()) o.set("left", Json.valueToTree(open));
+        return o;
+    }
+
+    private synchronized ObjectNode save(int requests, ObjectNode o) {
         // the view leaves the exchanges out
         o.set("findings", Json.valueToTree(findings));
         o.put("requests", requests).put("unitsDone", unitsDone.get());
@@ -248,6 +310,9 @@ public class AiRun {
         r.unitsDone.set(o.path("unitsDone").asInt());
         r.direct.set(o.path("requests").asInt());   // those of its jobs included, which may be deleted by now
         strings(o.path("issueIds"), r.issueIds::add);
+        List<String> open = new ArrayList<>();
+        strings(o.path("left"), open::add);
+        r.left = open;
         r.plan = o.path("plan").isArray() ? o.path("plan") : Json.arr();
         for (JsonNode n : o.path("events")) r.events.add(Json.convert(n, Event.class));
         for (JsonNode n : o.path("findings")) r.findings.add(Json.convert(n, Finding.class));
@@ -288,7 +353,15 @@ public class AiRun {
         };
     }
 
-    public synchronized ObjectNode view(int since) {
+    public ObjectNode view(int since) {
+        int open = mode.equals("audit") ? unitsLeft().size() : 0;
+        ObjectNode o = describe(since);
+        if (open > 0) o.put("unitsLeft", open);
+        if (resumable(open)) o.put("resumable", true);
+        return o;
+    }
+
+    private synchronized ObjectNode describe(int since) {
         ObjectNode o = (ObjectNode) Json.valueToTree(this);
         o.put("seq", seq);
         o.put("toolCalls", toolCalls.get());

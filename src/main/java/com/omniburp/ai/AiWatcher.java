@@ -31,6 +31,8 @@ public final class AiWatcher {
     private ObjectNode config;
     private String error;
     private int failures;
+    /** The run whose outcome was looked at last. */
+    private AiRun judged;
     private long codeVersion = -1;
     private long repoVersion = -1;
     private long quietSince;
@@ -49,7 +51,7 @@ public final class AiWatcher {
         if (!b.path("audit").asBoolean(false) && !b.path("advise").asBoolean(false)) throw new IllegalArgumentException("Choose what to do automatically: audit code, recommend tests, or both");
         stop();
         config = b.deepCopy();
-        config.remove(List.of("endpointIds", "again", "allowDestructive"));
+        config.remove(List.of("endpointIds", "scope", "again", "allowDestructive"));
         config.put("allowExternal", false).put("verify", false).put("allowSource", false).put("maxMinutes", 45);
         config.put("perHour", Math.max(1, Math.min(60, b.path("perHour").asInt(12))));
         error = null;
@@ -59,7 +61,7 @@ public final class AiWatcher {
         // what earlier sessions already asked about is not paid for again
         advised.clear();
         for (ObjectNode r : ai.store.summaries(0)) {
-            if (r.path("mode").asText().equals("advise") && !List.of("failed", "cancelled").contains(r.path("status").asText())) r.path("endpointIds").forEach(n -> advised.add(n.asText()));
+            if (r.path("mode").asText().equals("advise") && !List.of("failed", "cancelled", "paused").contains(r.path("status").asText())) r.path("endpointIds").forEach(n -> advised.add(n.asText()));
         }
         timer = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "omniburp-ai-watch");
@@ -73,6 +75,7 @@ public final class AiWatcher {
     public synchronized ObjectNode stop() {
         if (timer != null) timer.shutdownNow();
         timer = null;
+        ai.forgetAuto();
         return view();
     }
 
@@ -83,6 +86,7 @@ public final class AiWatcher {
                     .put("provider", config.path("provider").asText()).put("model", config.path("model").asText()).put("runsLastHour", recent());
         }
         if (error != null) o.put("error", error);
+        if (timer != null && ai.autoWait() > 0) o.put("waitsUntil", ai.autoWait());
         return o;
     }
 
@@ -106,15 +110,20 @@ public final class AiWatcher {
     private synchronized void work() {
         if (timer == null || ai.busy() || core.code.busy()) return;
         AiRun last = ai.lastAuto();
-        if (last != null && last.status.equals("failed") && last.error != null && !last.error.equals(error)) {
-            error = last.error;
-            if (++failures >= 3) {
-                stop();
-                return;
+        if (last != null && last != judged) {
+            judged = last;
+            // paused here means: at a limit that does not end by itself
+            boolean paused = last.status.equals("paused");
+            if (paused || last.status.equals("failed")) {
+                error = paused ? last.pauseNote : last.error;
+                if (++failures >= 3) {
+                    stop();
+                    return;
+                }
+            } else if (last.status.equals("done")) {
+                failures = 0;
+                error = null;
             }
-        } else if (last != null && last.status.equals("done")) {
-            failures = 0;
-            error = null;
         }
         long now = System.currentTimeMillis();
         // wait for a page to finish loading, so that its scripts and calls are looked at together

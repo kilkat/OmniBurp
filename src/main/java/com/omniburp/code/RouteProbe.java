@@ -41,7 +41,8 @@ public final class RouteProbe {
                 .map(e -> repo.get(e.id)).filter(e -> e != null && e.latest() != null).findFirst().orElse(null);
     }
 
-    private static RawRequest request(Endpoint donor, String method, String target, String type, String body) {
+    /** A request for another path with the session of a captured one. */
+    public static RawRequest request(Endpoint donor, String method, String target, String type, String body) {
         RawRequest r = RawRequest.parse(donor.latest().request);
         r.method = method;
         r.target = target;

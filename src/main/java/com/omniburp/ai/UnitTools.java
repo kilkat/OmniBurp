@@ -8,6 +8,7 @@ import com.omniburp.code.AuditStore;
 import com.omniburp.code.CodeBase;
 import com.omniburp.code.CodeFile;
 import com.omniburp.code.CodeHit;
+import com.omniburp.code.CodeScope;
 import com.omniburp.code.CodeUnits;
 import com.omniburp.code.CodeView;
 import com.omniburp.code.Secrets;
@@ -47,8 +48,8 @@ final class UnitTools {
                         + "\"issues\":{\"type\":\"array\",\"description\":\"required for 'vulnerable'\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"severity\":{\"type\":\"string\",\"enum\":[\"critical\",\"high\",\"medium\",\"low\",\"info\"]},"
                         + "\"confidence\":{\"type\":\"string\",\"enum\":[\"firm\",\"tentative\"],\"description\":\"firm only if you followed the whole path from input to effect\"},\"vuln_class\":{\"type\":\"string\"},\"cwe\":{\"type\":\"string\"},"
                         + "\"line\":{\"type\":\"integer\"},\"column\":{\"type\":\"integer\"},\"snippet\":{\"type\":\"string\",\"description\":\"the vulnerable expression, copied exactly from the unit\"},\"flow\":{\"type\":\"string\",\"description\":\"source → … → sink\"},\"detail\":{\"type\":\"string\"},"
-                        + "\"payload\":{\"type\":\"string\"},\"test\":{\"type\":\"string\",\"description\":\"how to prove it against the running application\"},\"route\":{\"type\":\"string\",\"description\":\"METHOD /path it concerns\"},\"endpoint_id\":{\"type\":\"string\"},"
-                        + "\"impact\":{\"type\":\"string\"},\"remediation\":{\"type\":\"string\"}},\"required\":[\"title\",\"severity\",\"snippet\",\"flow\",\"detail\",\"test\"]}}}",
+                        + "\"payload\":{\"type\":\"string\"},\"test\":{\"type\":\"string\",\"description\":\"how to prove it against the running application, step by step\"},\"example\":" + TestExamples.SCHEMA + ",\"route\":{\"type\":\"string\",\"description\":\"METHOD /path it concerns\"},\"endpoint_id\":{\"type\":\"string\"},"
+                        + "\"impact\":{\"type\":\"string\"},\"remediation\":{\"type\":\"string\"}},\"required\":[\"title\",\"severity\",\"snippet\",\"flow\",\"detail\",\"test\",\"example\"]}}}",
                 audit, this::submit, "unit_id", "verdict", "note");
         base.add("list_issues", "Vulnerabilities that code audits saved for these targets. Those with status open were only read in the code; proving them is worth more than looking for new ones.",
                 "{\"status\":{\"type\":\"string\",\"enum\":[\"open\",\"verified\",\"false-positive\",\"fixed\"]},\"offset\":{\"type\":\"integer\"},\"limit\":{\"type\":\"integer\",\"description\":\"default 30, at most 100\"}}", saved, this::issues);
@@ -61,9 +62,74 @@ final class UnitTools {
         return AuditStore.site(origin, core.code.folder());
     }
 
-    /** Units this run would audit: those without a saved result, or all of them. */
-    List<CodeUnits.Unit> pending(AiRun run, boolean again) {
-        return CodeUnits.of(core.code, base.audit.visible(run)).stream().filter(u -> u.skip() == null && (again || core.audits.result(site(u.origin()), u.id()) == null)).toList();
+    /** Units this run would audit: those without a saved result, or all of them; {@code scope} null stands for all code. */
+    List<CodeUnits.Unit> pending(AiRun run, CodeScope scope, boolean again) {
+        List<CodeUnits.Unit> l = scope == null ? CodeUnits.of(core.code, base.audit.visible(run)) : scope.pick(core.code, core.repo, base.audit.visible(run)).stream().map(CodeScope.Pick::unit).toList();
+        return l.stream().filter(u -> u.skip() == null && (again || !audited(u, 0))).toList();
+    }
+
+    /** Whether a result was saved at or after {@code since}. */
+    private boolean audited(CodeUnits.Unit u, long since) {
+        AuditStore.Result r = core.audits.result(site(u.origin()), u.id());
+        return r != null && r.ts >= since;
+    }
+
+    /** What an interrupted run had not finished, as far as the code still exists and no other run has audited it since. */
+    List<CodeUnits.Unit> left(AiRun run) {
+        List<String> keys = run.unitsLeft();
+        if (keys.isEmpty()) return List.of();
+        if (run.allowSource && core.code.folder() == null && keys.stream().anyMatch(k -> k.startsWith("\n"))) throw new IllegalArgumentException("This audit includes a source folder. Load the folder again in the code audit view, then continue.");
+        Map<String, CodeUnits.Unit> known = new java.util.HashMap<>();
+        for (CodeUnits.Unit u : CodeUnits.of(core.code, base.audit.visible(run))) if (u.skip() == null) known.put(AiRun.key(u), u);
+        return keys.stream().map(known::get).filter(u -> u != null && !audited(u, run.again ? run.createdAt : 0)).toList();
+    }
+
+    /** Whether other runs have audited everything an interrupted run had left. */
+    boolean overtaken(AiRun run) {
+        List<String> keys = run.unitsLeft();
+        long since = run.again ? run.createdAt : 0;
+        return !keys.isEmpty() && keys.stream().allMatch(k -> {
+            int n = k.indexOf('\n');
+            AuditStore.Result r = core.audits.result(site(n == 0 ? null : k.substring(0, n)), k.substring(n + 1));
+            return r != null && r.ts >= since;
+        });
+    }
+
+    /** What a scope covers, before anything is started. */
+    ObjectNode preview(AiRun run, CodeScope scope) {
+        ObjectNode o = Json.obj();
+        ArrayNode a = o.putArray("units");
+        Map<String, Integer> skipped = new java.util.TreeMap<>();
+        Set<String> covered = new java.util.HashSet<>(), files = new java.util.HashSet<>();
+        int total = 0, done = 0;
+        for (CodeScope.Pick p : scope.pick(core.code, core.repo, base.audit.visible(run))) {
+            CodeUnits.Unit u = p.unit();
+            if (p.endpointId() != null) covered.add(p.endpointId());
+            if (u.skip() != null) {
+                skipped.merge(u.skip(), 1, Integer::sum);
+                continue;
+            }
+            total++;
+            files.add(u.fileId());
+            boolean known = audited(u, 0);
+            if (known) done++;
+            if (a.size() >= 300) continue;
+            ObjectNode n = a.addObject().put("id", u.id()).put("fileId", u.fileId()).put("file", u.file()).put("name", u.name()).put("line", u.line()).put("column", u.column()).put("size", u.size()).put("why", p.why()).put("audited", known);
+            if (p.endpointId() != null) n.put("endpointId", p.endpointId());
+        }
+        o.put("total", total).put("audited", done).put("files", files.size());
+        o.set("skipped", Json.valueToTree(skipped));
+        o.set("without", Json.valueToTree(scope.endpointIds().stream().filter(id -> !covered.contains(id)).toList()));
+        // selected, but not part of this run
+        int hidden = 0, folder = 0;
+        if (!scope.fileIds().isEmpty() || !scope.unitIds().isEmpty()) {
+            for (CodeScope.Pick p : new CodeScope(Set.of(), scope.fileIds(), scope.unitIds()).pick(core.code, core.repo, base.audit.visible(run).negate())) {
+                if (p.unit().skip() != null) continue;
+                if (p.unit().origin() == null) folder++;
+                else hidden++;
+            }
+        }
+        return o.put("outOfScope", hidden).put("folder", folder);
     }
 
     // ------------------------------------------------------------------ units
@@ -173,6 +239,7 @@ final class UnitTools {
         i.detail = text(g, "detail", 6000);
         i.payload = text(g, "payload", 3000);
         i.test = text(g, "test", 4000);
+        i.example = TestExamples.clean(g.path("example"));
         i.impact = text(g, "impact", 2000);
         i.remediation = text(g, "remediation", 3000);
         i.route = text(g, "route", 300);
@@ -231,6 +298,7 @@ final class UnitTools {
         for (AuditStore.Issue i : l.subList(Math.min(off, l.size()), Math.min(l.size(), off + lim))) {
             ObjectNode n = a.addObject().put("issue_id", i.id).put("status", i.status).put("severity", i.severity).put("confidence", i.confidence).put("title", i.title).put("file_id", i.fileId).put("file", i.file).put("line", i.line)
                     .put("flow", i.flow).put("detail", Text.truncate(i.detail, 1500)).put("payload", i.payload).put("test", i.test).put("route", i.route);
+            if (i.example != null) n.set("example", i.example);
             if (i.endpointId != null) n.put("endpoint_id", i.endpointId);
             if (!i.note.isEmpty()) n.put("note", i.note);
         }

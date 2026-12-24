@@ -48,6 +48,7 @@ public class OmniBurpExtension implements BurpExtension {
         api.scope().registerScopeChangeHandler(change -> collector.scopeChanged());
         core.scopeCheck = collector::inScope;
         core.oobService = new CollaboratorOob(api);
+        core.repeater = (host, port, tls, raw, tab) -> api.repeater().sendToRepeater(MontoyaHttpSender.request(host, port, tls, raw), tab);
         core.historyImport = () -> collector.requestImport(true);
         collector.importSince(Projects.until(store.host()));   // traffic of the Burp project that OmniBurp has not seen yet
 

@@ -143,6 +143,10 @@ public final class ClaudeProvider implements AiProvider {
                     }
                 }
             }
+            case "rate_limit_event" -> {
+                JsonNode i = e.path("rate_limit_info");
+                sink.allowance(i.path("status").asText().equals("rejected") && !i.path("isUsingOverage").asBoolean(), UsageLimit.millis(i.path("resetsAt").asLong()));
+            }
             case "assistant" -> {
                 if (e.hasNonNull("error")) return;   // repeated in the result event
                 for (JsonNode b : e.path("message").path("content")) if (b.path("type").asText().equals("text")) sink.text(b.path("text").asText());
@@ -159,6 +163,8 @@ public final class ClaudeProvider implements AiProvider {
                 if (e.path("is_error").asBoolean() || !e.path("subtype").asText("success").equals("success")) {
                     if (text.isBlank()) for (JsonNode x : e.path("errors")) text += (text.isEmpty() ? "" : "; ") + x.asText();
                     sink.error(text.isBlank() ? e.path("subtype").asText() : text);
+                } else if (UsageLimit.only(text)) {
+                    sink.error(text);
                 } else {
                     sink.result(text);
                 }
